@@ -32,7 +32,7 @@ marked **low quality** are context only and are not cited in reports.
 
 ## Wearables
 
-- Huffaker MF et al. Passive nocturnal physiologic monitoring enables early detection of exacerbations in children with asthma. *AJRCCM* 2018;198:320-8. 47% sensitivity, 96% specificity.
+- Huffaker MF et al. Passive nocturnal physiologic monitoring enables early detection of exacerbations in children with asthma. *AJRCCM* 2018;198:320-8. 47% sensitivity, 96% specificity; nocturnal HR the strongest predictor, RR also important; symptoms flagged on 35% of nights the day before (20-36% across the 14 days before). Basis for the overnight signal (v0.3.1); gives no effect size in bpm.
 - Apple Support. How to use the Blood Oxygen app on Apple Watch; Apple Newsroom, An update on Blood Oxygen for Apple Watch in the US (Aug 2025).
 - Predictor Solutions blog, Wearables and remote monitoring (2026). **Low quality** (vendor blog).
 

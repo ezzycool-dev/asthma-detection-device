@@ -17,6 +17,12 @@ Watch signals (hr, rr), compared to your normal for rest, sleep or activity:
 SpO2 (sparse): latest reading, minutes since it was taken, z vs your normal,
 change from the reading before, below 95% / below 92% flags.
 
+Overnight (nightly summaries, available from 07:00 the next morning):
+last night's median HR, 25th-percentile HR and median RR during sleep hours,
+each as a z-score against your previous 14 nights; the 3-night HR trend; and
+how old that summary is. Based on Huffaker 2018 (nocturnal HR was the
+strongest predictor of asthma symptoms).
+
 Context: steps over the last 10 min, active now, minutes since last active
 (do vitals recover after exercise?), asleep, night.
 Profile: self-rated severity, age range, BMI range, age at diagnosis, smoker.
@@ -80,6 +86,39 @@ def _spo2(feats: dict, g: pd.DataFrame, cfg: dict) -> None:
     feats["spo2_lt_sev"] = (v < sv["spo2_severe_pct"]).astype(float)
 
 
+def _nightly(feats: dict, g: pd.DataFrame, cfg: dict) -> None:
+    f = cfg["features"]
+    t = g["t"].to_numpy()
+    mod, day = t % 1440, t // 1440
+    night_id = np.where(mod >= 23 * 60, day + 1, day)
+    use = (g["is_night"].to_numpy() == 1) & g["hr"].notna().to_numpy()
+    d = pd.DataFrame({"night": night_id[use], "hr": g["hr"].to_numpy()[use], "rr": g["rr"].to_numpy()[use]})
+    s = d.groupby("night").agg(hr_med=("hr", "median"), hr_p25=("hr", lambda x: np.percentile(x, 25)),
+                               rr_med=("rr", "median"), n=("hr", "size"))
+    s = s[s["n"] >= f["night_min_minutes"]]
+    names = ["night_hr_z", "night_hr_p25_z", "night_rr_z", "night_hr_trend3", "night_age_h"]
+    if len(s) == 0:
+        for c in names:
+            feats[c] = np.full(len(t), np.nan)
+        return
+    k = f["night_baseline_nights"]
+    for col, out in [("hr_med", "night_hr_z"), ("hr_p25", "night_hr_p25_z"), ("rr_med", "night_rr_z")]:
+        past = s[col].shift(1)
+        base = past.rolling(k, min_periods=3).median()
+        spread = past.rolling(k, min_periods=3).apply(lambda x: 1.4826 * np.median(np.abs(x - np.median(x))), raw=True)
+        s[out] = (s[col] - base) / spread.clip(lower=0.5)
+    s["night_hr_trend3"] = s["night_hr_z"].rolling(3, min_periods=2).mean()
+    avail = s.index.to_numpy() * 1440 + 7 * 60          # summary ready at 07:00
+    i = np.searchsorted(avail, t, side="right") - 1
+    ok = i >= 0
+    age = np.where(ok, (t - avail[np.maximum(i, 0)]) / 60.0, np.nan)
+    fresh = ok & (age <= 36)
+    for c in names[:-1]:
+        v = s[c].to_numpy()[np.maximum(i, 0)]
+        feats[c] = np.where(fresh, v, np.nan)
+    feats["night_age_h"] = np.where(fresh, age, np.nan)
+
+
 def build(grid: pd.DataFrame, bases: list[tuple[str, pd.DataFrame]], cfg: dict,
           profile: dict | None = None, continuous: bool = True) -> pd.DataFrame:
     """Return the feature table for one user (same row order as `grid`).
@@ -96,6 +135,7 @@ def build(grid: pd.DataFrame, bases: list[tuple[str, pd.DataFrame]], cfg: dict,
     for sig in f_cfg["watch_signals"]:
         _signal(feats, g, sig, f_cfg)
     _spo2(feats, g, cfg)
+    _nightly(feats, g, cfg)
     if continuous:
         for sig in f_cfg["continuous_signals"]:
             _signal(feats, g, sig, f_cfg)
@@ -122,9 +162,9 @@ def build(grid: pd.DataFrame, bases: list[tuple[str, pd.DataFrame]], cfg: dict,
 
 
 GROUPS = {
-    "watch": ("hr_", "rr_", "spo2_", "ctx_", "profile_"),
-    "hr": ("hr_", "ctx_", "profile_"),
-    "continuous": ("hr_", "rr_", "spo2_", "ctx_", "profile_", "histamine_", "s1p_"),
+    "watch": ("hr_", "rr_", "spo2_", "ctx_", "profile_", "night_"),
+    "hr": ("hr_", "ctx_", "profile_", "night_hr", "night_age"),
+    "continuous": ("hr_", "rr_", "spo2_", "ctx_", "profile_", "night_", "histamine_", "s1p_"),
 }
 
 

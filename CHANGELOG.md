@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.3.1 (2026-11-23): overnight signal, prompt limits, watch-off fix
+
+- Overnight signal (Huffaker 2018): nightly sleep HR (median, 25th
+  percentile) and RR vs your previous 14 nights, plus a 3-night HR trend,
+  ready at 07:00. The simulation adds a modest overnight rise before 40% of
+  attacks (size is an assumption); results are reported with and without it.
+- Prompt limits scored at 1 (team), 3, 4 and 5 non-attack prompts/day.
+- Fix: the app no longer prompts or raises urgent alerts while the watch is
+  off, and watch models train only on minutes the watch was worn (the model
+  had learned "no data = risky", which overstated earlier results).
+- `--set key=value` config overrides; `scripts/make_figures.py` (results
+  figure, one-attack timeline); figures in `docs/figures/`.
+- Results: 24% of attacks caught at ~3 prompts/day with the overnight signal
+  (16% without); 9% at the team's original limits.
+
 ## v0.3.0 (2026-11-23): pipeline rebuilt for the wearable + blood test design
 
 - Synthetic signals: wheeze removed; histamine and S1P are plasma values read

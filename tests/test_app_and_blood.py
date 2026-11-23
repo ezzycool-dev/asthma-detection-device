@@ -126,3 +126,23 @@ def test_detection_limit_hides_low_histamine(cfg):
     f = blood.blood_frame(rows, np.array([0.3, 1.5]), np.array([1.0, 1.2]), base, lod=1.0)
     assert np.isnan(f["blood_hist"].iloc[0]) and f["blood_hist_below_lod"].tolist() == [1.0, 0.0]
     assert f["blood_exercise"].tolist() == [0.0, 1.0]
+
+
+def test_no_prompts_while_watch_is_off(cfg):
+    """Design: watch off -> mark missing, never prompt from a no-data state."""
+    from asthma_ew.pipeline import UserData, timeline
+    n = 288
+    t = np.arange(0, n * 5, 5, dtype=float)
+    hr = np.full(n, 70.0)
+    hr[100:200] = np.nan                              # watch off
+    test = pd.DataFrame({"t": t, "hr_value": hr, "ctx_asleep": 0.0, "spo2_value": 97.0, "spo2_age": 10.0,
+                         "app_spo2_base": 97.0})
+    hidden = {"t0": 0, "spo2_true": np.full(n * 5, 97.0)}
+    d = UserData(1, test, test, pd.DataFrame({"onset_t": [], "severity": []}), hidden)
+    p = np.full(n, 0.9)
+    blood_p = {k: np.zeros(n) for k in ["p_y_60", "p_sev_moderate", "p_sev_severe", "p_wave"]}
+    tl = timeline(d, p, blood_p)
+    assert (tl.p[100:200] == 0).all() and (tl.p[:100] == 0.9).all()
+    res = simulate(tl, _quiet_cfg(cfg), 0.5, 0.5, 1.0, np.random.default_rng(0))
+    assert not any(500 <= q["t"] < 1000 for q in res.prompts)
+    assert (timeline(d, p, blood_p, needs_watch=False).p == 0.9).all()   # implant comparator needs no watch

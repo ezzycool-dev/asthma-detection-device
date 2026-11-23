@@ -68,3 +68,7 @@ and live in `configs/default.yaml`.
 | HR/RR normal | Separate for rest, night/asleep and activity | Exercise alone should not look like an attack |
 | Calm tests | Used for the baseline only, never for alerts | Keeps the baseline independent of the alert path |
 | Manual tests | Not simulated | No way to know when people would test on their own |
+| Overnight signal | Nightly HR (median, 25th percentile) and RR during sleep vs your previous 14 nights, plus a 3-night HR trend, ready at 07:00 | Huffaker 2018: nocturnal HR/RR rise before asthma symptoms (children) |
+| Overnight signal size in the simulation | Before 40% of attacks, sleep HR +4 bpm and RR +1.5/min, building over 1-3 nights (scaled by severity) | The paper reports no bpm; this is an assumption, and results are shown with and without it |
+| Prompt limits scored | Team limits (1/day) plus 3, 4 and 5 non-attack prompts/day | Team question: how many prompts buy how many caught attacks |
+| Watch off | No prompts and no urgent alerts from a no-data state; watch models train on worn minutes only | Design rule ("worn and signal good?"); the model otherwise learned "no data = risky" |

@@ -1,6 +1,6 @@
 # Data is never committed (see data/README.md)
 data/raw/
-outputs/
+outputs*/
 *.parquet
 
 # Python

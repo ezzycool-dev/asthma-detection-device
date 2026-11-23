@@ -17,4 +17,4 @@ Pipeline (one module per step):
     pipeline  -> leave-one-person-out testing of the whole system
 """
 
-__version__ = "0.3.0"
+__version__ = "0.3.1"

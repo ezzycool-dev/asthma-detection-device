@@ -14,6 +14,9 @@ times. Each attack gets an allergen exposure 5-30 min before onset:
               arrives (the "second wave"). Exercise also raises S1P a little.
   RR        - drifts up in the last hour before onset; also rises with activity
   SpO2      - falls from ~30 min before onset, more for more severe attacks
+  overnight - for a share of attacks, HR and RR during sleep creep up over the
+              1-3 nights before onset (Huffaker 2018; size is an assumption),
+              added on top of the real AAMOS heart rate
 
 What the app actually SEES (the model never gets the hidden curves):
   hr, rr     every minute (from the watch)
@@ -121,6 +124,21 @@ def generate(grid: pd.DataFrame, episodes: pd.DataFrame, cfg: dict, rng: np.rand
         drop = o["attack_drop"][sev] * rng.uniform(0.7, 1.3)
         spo2 -= drop * _plateau(t, onset - o["drop_start_min"], o["drop_start_min"] + 30, 120, 240)
 
+    # Overnight change in the nights before some attacks (sleep minutes only)
+    noc = s.get("nocturnal", {})
+    hr_add = np.zeros(n)
+    if noc.get("enabled", False):
+        sleeping = night | (grid["asleep"].to_numpy() == 1)
+        for _, e in episodes.iterrows():
+            if rng.random() >= noc["share"]:
+                continue
+            onset = float(e["onset_t"])
+            start = onset - 1440 * rng.uniform(*noc["nights_before"])
+            ramp = np.clip((t - start) / max(onset - start, 1), 0, 1) * (t < onset + 360)
+            k = SEVERITY_SCALE[int(e["severity"])]
+            hr_add += noc["hr_rise"] * k * ramp * sleeping
+            rr += noc["rr_rise"] * k * ramp * sleeping
+
     # Exposures with no attack: a smaller histamine blip only
     weeks = n / (7 * 1440)
     for _ in range(rng.poisson(s["false_exposure_per_week"] * weeks)):
@@ -142,6 +160,7 @@ def generate(grid: pd.DataFrame, episodes: pd.DataFrame, cfg: dict, rng: np.rand
     out["histamine"] = hist + rng.normal(0, h["noise_sd"], n)
     out["s1p"] = s1p + rng.normal(0, p["noise_sd"], n)
     out["rr"] = rr + rng.normal(0, rr_cfg["sd"], n)
+    out["hr"] = out["hr"] + hr_add          # NaN (watch off) stays NaN
 
     # Background SpO2: tried every 30 min, only while still and worn
     w = cfg["wearable"]

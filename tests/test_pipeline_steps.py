@@ -76,7 +76,28 @@ def test_watch_model_never_sees_blood_values(cfg, watch_user, episodes):
     cols = features.feature_columns(f, "watch")
     assert not any(c.startswith(("histamine", "s1p", "blood", "app_")) for c in cols)
     assert any(c.startswith("spo2_") for c in cols)
-    assert all(c.startswith(("hr_", "ctx_", "profile_")) for c in features.feature_columns(f, "hr"))
+    assert all(c.startswith(("hr_", "ctx_", "profile_", "night_hr", "night_age")) for c in features.feature_columns(f, "hr"))
+    assert "night_rr_z" in cols and "night_rr_z" not in features.feature_columns(f, "hr")
+
+
+def test_overnight_change_before_attack_and_summary_is_next_morning(cfg, watch_user, episodes):
+    import copy
+    c = copy.deepcopy(cfg)
+    c["synthetic"]["nocturnal"].update({"share": 1.0, "hr_rise": 10.0, "nights_before": [3, 3]})
+    g = minute_grid(watch_user)
+    base_hr = g["hr"].copy()
+    g2, _ = synthetic.generate(g, episodes, c, np.random.default_rng(5))
+    onset = episodes["onset_t"].iloc[0]
+    night_before = (g2["t"] > onset - 1440) & (g2["t"] < onset) & (g2["is_night"] == 1)
+    assert (g2.loc[night_before, "hr"] - base_hr[night_before]).mean() > 3
+    assert np.allclose(g2.loc[g2["t"] < onset - 4 * 1440, "hr"], base_hr[g2["t"] < onset - 4 * 1440], equal_nan=True)
+    f = cfg["features"]
+    bases = [("state", baseline.compute(g2, episodes, f["watch_signals"], c, key="state")),
+             ("is_night", baseline.compute(g2, episodes, ["spo2", *f["continuous_signals"]], c, key="is_night"))]
+    feats = features.build(g2, bases, c).set_index("t")
+    day = int(onset // 1440)
+    assert feats.loc[day * 1440 + 7 * 60, "night_age_h"] == 0          # last night's summary appears at 07:00
+    assert feats.loc[day * 1440 + 7 * 60, "night_hr_z"] > 2             # and shows the overnight rise
 
 
 def test_targets_and_exclusion(cfg, watch_user, episodes):

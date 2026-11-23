@@ -3,6 +3,7 @@
 Usage:
     python scripts/run_pipeline.py                      # all people
     python scripts/run_pipeline.py --users 113 190 343  # quick run on a few people
+    python scripts/run_pipeline.py --set synthetic.nocturnal.enabled=false --set data.out_dir=outputs_no_night
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -51,6 +53,8 @@ def write_report(s: dict, cfg: dict, path: Path) -> None:
         "design and the code, not clinical performance.\n\n",
         f"The watch was worn for at least half of the hour before {s['watch_worn_last_hour_share']:.0%} of attacks "
         "(real AAMOS-00 wear time); when it is off, nothing can trigger a test.\n\n",
+        f"Overnight HR/RR change before attacks: {'on' if cfg['synthetic'].get('nocturnal', {}).get('enabled') else 'off'} "
+        "(size is an assumption; see configs/default.yaml).\n\n",
         f"Thresholds are tuned on separate calibration people for at most {lim['non_attack_prompts_per_day']:g} "
         f"non-attack test prompt per day and at most {lim['false_attack_alerts_per_week']:g} false attack alert "
         f"per week, at a {main_a:.0%} answer rate.\n\n",
@@ -64,6 +68,7 @@ def write_report(s: dict, cfg: dict, path: Path) -> None:
                       ("prompts_per_day", "Test prompts / day", ".2f"),
                       ("non_attack_prompts_per_day", "Non-attack prompts / day", ".2f")]),
         "\n## Looser alarm limits (same people, thresholds re-tuned)\n\n",
+        "Prompt limits count prompts not followed by an attack; the table shows all prompts per day.\n\n",
         _table(loose, [("system", "System", ""), ("limits", "Limits", ""), ("caught_6h", "Caught (6 h)", ".2f"),
                        ("lead_ge_15", "Lead >= 15 min", ".2f"), ("median_lead_min", "Median lead (min)", ".0f"),
                        ("false_alerts_per_week", "False alerts / week", ".2f"),
@@ -98,9 +103,18 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--config", default=None)
     ap.add_argument("--users", type=int, nargs="*", default=None)
+    ap.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
+                    help="override a config value, e.g. synthetic.nocturnal.enabled=false")
     args = ap.parse_args()
 
     cfg = load_config(args.config)
+    for item in args.set:
+        key, _, value = item.partition("=")
+        node = cfg
+        *path, last = key.split(".")
+        for part in path:
+            node = node[part]
+        node[last] = yaml.safe_load(value)
     root = Path(__file__).resolve().parents[1]
     out_dir = root / cfg["data"]["out_dir"]
     out_dir.mkdir(parents=True, exist_ok=True)

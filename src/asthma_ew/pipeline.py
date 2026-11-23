@@ -108,11 +108,21 @@ def blood_predictions(model: TreeModel, d: UserData, cfg: dict, answer_rate: flo
     return {c: pred[c].to_numpy() for c in pred.columns}
 
 
-def timeline(d: UserData, p: np.ndarray, blood_p: dict | None) -> Timeline:
+def worn(df: pd.DataFrame) -> np.ndarray:
+    """True where the watch is on and giving heart rate (design: no data -> no prompt)."""
+    return df["hr_value"].notna().to_numpy()
+
+
+def timeline(d: UserData, p: np.ndarray, blood_p: dict | None, needs_watch: bool = True) -> Timeline:
+    """App inputs for one person. When the watch is off the risk is treated as missing (no
+    prompt, no urgent alert), as in the design's "worn and signal good?" check."""
     r = d.test
     idx = (r["t"].to_numpy() - d.hidden["t0"]).astype(int)
+    p = np.asarray(p, dtype=float)
+    if needs_watch:
+        p = np.where(worn(r), p, 0.0)
     return Timeline(
-        t=r["t"].to_numpy(dtype=float), p=np.asarray(p, dtype=float), asleep=r["ctx_asleep"].to_numpy(),
+        t=r["t"].to_numpy(dtype=float), p=p, asleep=r["ctx_asleep"].to_numpy(),
         spo2_value=r["spo2_value"].to_numpy(dtype=float), spo2_age=r["spo2_age"].fillna(np.inf).to_numpy(dtype=float),
         spo2_base=r["app_spo2_base"].to_numpy(dtype=float), spo2_true=d.hidden["spo2_true"][idx],
         blood=blood_p or {},
@@ -182,10 +192,11 @@ def run_lopo(cfg: dict, data: dict[int, UserData], log=print) -> dict:
         calib = [int(v) for v in rng.choice(others, size=n_cal, replace=False)]
         fit = [v for v in others if v not in calib]
         train = pd.concat([data[v].train for v in fit], ignore_index=True)
+        train_worn = train[worn(train)]          # watch models learn only from minutes the watch was on
 
-        m_watch = TreeModel(cfg, cols["watch"], heads=LIKELIHOOD_HEADS).fit(train)
-        m_hr = TreeModel(cfg, cols["hr"], heads=[head]).fit(train)
-        m_cont = TreeModel(cfg, cols["continuous"], heads=[head]).fit(train)
+        m_watch = TreeModel(cfg, cols["watch"], heads=LIKELIHOOD_HEADS).fit(train_worn)
+        m_hr = TreeModel(cfg, cols["hr"], heads=[head]).fit(train_worn)
+        m_cont = TreeModel(cfg, cols["continuous"], heads=[head]).fit(train)  # implant works without the watch
         del train
         b_cols = blood.blood_columns(data[fit[0]].events["main"], cols["watch"])
         m_blood = {k: TreeModel(cfg, b_cols, heads=blood.BLOOD_HEADS).fit(
@@ -204,6 +215,7 @@ def run_lopo(cfg: dict, data: dict[int, UserData], log=print) -> dict:
         def watch_p(v):
             return pc[v]["watch"][f"p_{head}"].to_numpy()
 
+        needs = {"Continuous biomarkers (v0.1 design)": False}
         systems = {
             "Watch + blood test": (watch_p, bp, "system"),
             "Watch + blood test, 1 ng/mL histamine limit": (watch_p, bp_lod, "system"),
@@ -218,10 +230,11 @@ def run_lopo(cfg: dict, data: dict[int, UserData], log=print) -> dict:
             for name, (pf, bmap, mode) in systems.items():
                 if lim is not main_lim and "limit" in name:
                     continue
-                cal = [(timeline(data[v], pf(v), bmap[v] if bmap else None), data[v]) for v in calib]
+                nw = needs.get(name, True)
+                cal = [(timeline(data[v], pf(v), bmap[v] if bmap else None, nw), data[v]) for v in calib]
                 thr = tune(cal, cfg, mode, lim)
                 fold_thr[f"{name} | {lname}"] = thr
-                tl = timeline(data[u], pf(u), bmap[u] if bmap else None)
+                tl = timeline(data[u], pf(u), bmap[u] if bmap else None, nw)
                 scores.append({"system": name, "limits": lname, "answer_rate": main_a, "user": int(u),
                                **run_person(tl, data[u], cfg, thr, main_a, mode, 2)})
                 if name == "Watch + blood test" and lim is main_lim:
@@ -238,6 +251,7 @@ def run_lopo(cfg: dict, data: dict[int, UserData], log=print) -> dict:
         r = data[u].test
         wp = r[["user_key", "t", *LIKELIHOOD_HEADS]].copy().join(pc[u]["watch"])
         wp["hr_p"], wp["cont_p"], wp["rule"] = pc[u]["hr"], pc[u]["cont"], pc[u]["rule"]
+        wp["worn"] = worn(r)
         watch_preds.append(wp)
         ev = data[u].events["main"]
         blood_preds.append(ev[["user_key", "t", *blood.BLOOD_HEADS, "y_360"]].copy().join(m_blood["main"].predict(ev)))
@@ -293,6 +307,7 @@ def summarize(cfg: dict, data: dict[int, UserData], res: dict) -> dict:
 
     wp = res["watch_preds"]
     head = cfg["alerts"]["risk_head"]
+    wp = wp[wp["worn"]] if "worn" in wp else wp        # watch models are scored while the watch is on
     model_level = [{"model": "Watch model", "output": h, **minute_metrics(wp[h], wp[f"p_{h}"])} for h in LIKELIHOOD_HEADS]
     model_level += [
         {"model": "HR-only watch model", "output": head, **minute_metrics(wp[head], wp["hr_p"])},

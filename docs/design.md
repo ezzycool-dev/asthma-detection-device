@@ -89,7 +89,8 @@ flowchart TD
 
 Features per watch signal: value, % change and z-score vs personal baseline,
 rate of change (15 min, 24 h), threshold crossed, last-hour variability,
-quality score. SpO2: latest value + time since reading. Blood: result vs calm
+quality score. Overnight: last night's sleep HR and RR vs your previous 14
+nights and the 3-night HR trend, updated each morning. SpO2: latest value + time since reading. Blood: result vs calm
 baseline, test taken?, time since test, exercise flag. Profile: responder type,
 allergen, medications. One LightGBM model per output; a shallow GRU is the
 planned upgrade.

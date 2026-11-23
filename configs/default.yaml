@@ -124,6 +124,17 @@ synthetic:
     attack_drop: {1: 1.5, 2: 3.5, 3: 6.5}   # % points by severity (mild, moderate, severe)
     drop_start_min: 30               # starts falling 30 min before onset
   false_exposure_per_week: 1.0       # histamine blips with no attack
+  # Overnight change in the nights before an attack (Huffaker 2018, children,
+  # bed sensor): nocturnal HR was the strongest predictor and RR also mattered;
+  # the model flagged ~20-36% of nights in the 14 days before symptoms and 35%
+  # the night before. The paper gives no effect size in bpm, so the size and
+  # share below are ASSUMPTIONS (default), added on top of the real AAMOS HR.
+  nocturnal:
+    enabled: true
+    share: 0.4                       # share of attacks preceded by an overnight change
+    nights_before: [1, 3]            # change starts 1-3 nights before onset and grows
+    hr_rise: 4.0                     # bpm at full size, sleep minutes only
+    rr_rise: 1.5                     # breaths/min at full size
 
 # ---------------------------------------------------------------- baselines --
 baseline:
@@ -145,6 +156,8 @@ features:
     default: [15, 1440]
     histamine: [5, 15, 1440]
   variability_window_min: 60
+  night_baseline_nights: 14          # nightly summaries compared to the previous 14 nights
+  night_min_minutes: 60              # a night needs 1 h of good sleep data to count
   personal_threshold_z: 2.0
   population_high: {hr: 100, rr: 22, histamine: 0.5, s1p: 1.4}
 
@@ -176,6 +189,8 @@ alerts:
     false_attack_alerts_per_week: 1.0
   looser_limits:                     # also scored, to show the trade-off
     - {non_attack_prompts_per_day: 3.0, false_attack_alerts_per_week: 7.0}
+    - {non_attack_prompts_per_day: 4.0, false_attack_alerts_per_week: 7.0}
+    - {non_attack_prompts_per_day: 5.0, false_attack_alerts_per_week: 7.0}
   false_alert_window_min: [60, 360]  # an alert is false if no onset from 60 min before to 6 h after
   severity_threshold: 0.5            # P(moderate+) / P(severe) needed to grade up
   wave_threshold: 0.5                # P(second wave) needed for a second-wave warning

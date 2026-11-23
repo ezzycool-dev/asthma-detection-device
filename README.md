@@ -26,7 +26,7 @@ flowchart LR
     A -- severe, opt-in --> E[Caregiver / EMS<br/>countdown]
 ```
 
-> **Status (v0.3.0).** The code now implements the wearable + prompted
+> **Status (v0.3.1).** The code now implements the wearable + prompted
 > blood test design: a watch model, a blood-test model, and a simulator that
 > plays out the app (prompts, missed tests, device failures, calm tests, night
 > mode) so the whole system is scored the way a user would experience it. The
@@ -35,51 +35,59 @@ flowchart LR
 > [`docs/decisions.md`](docs/decisions.md), sources in
 > [`docs/sources.md`](docs/sources.md).
 
-## Results (v0.3)
+## Results (v0.3.1)
 
 Leave-one-person-out on 20 people and 121 attack episodes: models and
 thresholds never see the person they are tested on.
 
 > **Read this first.** Heart rate, activity, wear time and attack timing are
-> real (AAMOS-00). Breathing rate, SpO2, histamine and S1P are **synthetic**,
-> and people's responses to prompts are simulated. These numbers test the
-> design and the code, not clinical accuracy.
+> real (AAMOS-00). Breathing rate, SpO2, histamine, S1P and the overnight
+> change before attacks are **synthetic**, and people's responses to prompts
+> are simulated. These numbers test the design and the code, not clinical
+> accuracy.
 
-**Attacks caught (alert in the 6 h before onset), by alarm limits:**
+![Attacks caught vs prompts per day](docs/figures/fig1_prompts_vs_caught.png)
 
-| System | Team limits: 1 prompt/day, 1 false alert/week | Looser: 3 prompts/day, 1 false alert/day |
-| --- | --- | --- |
-| Watch + blood test (v0.2 design) | 2% | **23%** |
-| Watch only, no blood test | 2% | 7% |
-| HR-only watch + blood test | 4% (6 false alerts/week) | 22% |
-| Continuous implant (v0.1 design) | 7% | 82% |
-| 2-of-3 rule (fixed) | 64% at 46 false alerts/week | |
+**Attacks caught (alert in the 6 h before onset), watch + blood test:**
+
+| Prompt limit (non-attack prompts/day) | Prompts/day (all) | With overnight signal | Without |
+| --- | --- | --- | --- |
+| Team limit: 1/day, 1 false alert/week | ~0.9 | 9% | 2% |
+| 3/day, up to 1 false alert/day | ~2.9 | **24%** | 16% |
+| 4/day | ~3.8 | 25% | 19% |
+| 5/day | ~4.9 | 23% | 19% |
 
 What this shows:
 
-- **The watch trigger is the weak link.** The watch model ranks the hour
-  before an attack only a little better than chance (AUROC 0.58), and the
-  watch was off for over a third of the hour before attacks in the real data.
-- **The blood test adds a lot once a test happens:** at the same loose limits
-  it triples what the watch catches alone (23% vs 7%).
-- **The team's alarm limits are very strict for this trigger.** Meeting them
-  means almost never prompting, so almost nothing is caught. That is a design
-  question, not a coding one.
-- **Severity is not learnable yet from the blood values** (AUROC below 0.5);
-  the synthetic signals barely differ by severity. SpO2 grades severe attacks
-  at the moment of an alert.
+- **The overnight signal helps at every setting** (+4 to +8 points) and lifts
+  the watch model from AUROC 0.64 to 0.70.
+- **More prompts help up to about 3 a day, then level off.** Past that, the
+  limit is the watch being off (it was worn in the hour before only 64% of
+  attacks) and the false-alert limit on the blood-test confirm step.
+- **The blood test adds value:** at similar false alerts, watch only catches
+  18%.
+- **The watch must be on.** Prompts are never sent from a no-data state; an
+  earlier run that allowed it overstated results.
+- **Severity is not learnable yet from the blood values** (AUROC about 0.5);
+  SpO2 grades severe attacks at the moment of an alert.
+- The continuous implant (v0.1 design) still catches far more (71% at about
+  1.6 false alerts/day), which is the price of a prompted test.
 
-Full tables: [`docs/results.md`](docs/results.md). The v0.1 results (continuous
-design) are in the v0.2.0 release of this repo.
+![One attack, step by step](docs/figures/fig2_attack_timeline.png)
+
+Full tables: [`docs/results.md`](docs/results.md). Figures:
+`python scripts/make_figures.py`.
 
 ## Run it
 
 ```bash
 pip install -e ".[dev]"
-pytest                                  # 28 tests, no data needed
+pytest                                  # 30 tests, no data needed
 # Put the AAMOS-00 CSVs in data/raw/aamos00/ (see data/README.md), then:
 python scripts/run_pipeline.py --users 113 190 343 473 514 808   # quick run, a few minutes
-python scripts/run_pipeline.py                                   # all 20 people, about 15 minutes
+python scripts/run_pipeline.py                                   # all 20 people, about 20 minutes
+python scripts/run_pipeline.py --set synthetic.nocturnal.enabled=false --set data.out_dir=outputs_no_night
+python scripts/make_figures.py                                   # figures from the runs above
 ```
 
 Every number (windows, baseline length, alert rules, model settings) is in
