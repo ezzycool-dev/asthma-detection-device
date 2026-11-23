@@ -6,8 +6,10 @@ previous 14 days (never the current or future days):
   typical value = median of the daily medians over the last 14 days
   normal spread = median of the daily spreads (1.4826 x MAD, a robust SD)
 
-Day and night get separate baselines, because HR and RR drop in sleep and
-histamine has a daily rhythm.
+Each signal is compared to the right "normal" for the moment. HR and RR use
+three states (awake at rest, night/asleep, active), so exercise alone does
+not look like an attack. SpO2 and the v0.1 continuous biomarkers use day and
+night only.
 
 Guardrails:
   - only minutes with quality >= min_quality count
@@ -44,34 +46,46 @@ def _mad_sd(x: pd.Series) -> float:
     return float(MAD_TO_SD * np.median(np.abs(x - np.median(x))))
 
 
-def compute(grid: pd.DataFrame, episodes: pd.DataFrame, signals: list[str], cfg: dict) -> pd.DataFrame:
-    """Return one row per (day, is_night) with baseline median/spread per signal."""
+KEYS = {
+    "is_night": {0: "day", 1: "night"},
+    "state": {0: "day", 1: "night", 2: "active"},
+}
+
+
+def compute(grid: pd.DataFrame, episodes: pd.DataFrame, signals: list[str], cfg: dict,
+            key: str = "is_night") -> pd.DataFrame:
+    """Return one row per (day, key value) with baseline median/spread per signal.
+
+    `key` is "is_night" (day/night) or "state" (rest/night/active).
+    """
     b = cfg["baseline"]
     min_q = cfg["grid"]["min_quality"]
     excluded = exclusion_mask(grid["t"].to_numpy(), episodes, cfg)
     days = np.arange(grid["day"].min(), grid["day"].max() + 1)
-    index = pd.MultiIndex.from_product([days, [0, 1]], names=["day", "is_night"])
+    levels = list(KEYS[key])
+    index = pd.MultiIndex.from_product([days, levels], names=["day", key])
     out = pd.DataFrame(index=index)
 
     for sig in signals:
         ok = (grid[f"q_{sig}"] >= min_q) & ~excluded & grid[sig].notna()
-        g = grid.loc[ok, ["day", "is_night", sig]]
-        daily = g.groupby(["day", "is_night"])[sig].agg(med="median", spread=_mad_sd)
+        g = grid.loc[ok, ["day", key, sig]]
+        daily = g.groupby(["day", key])[sig].agg(med="median", spread=_mad_sd)
         daily = daily.reindex(index)
         pers_med, pers_spread, n_days = [], [], []
-        for night in (0, 1):
-            d = daily.xs(night, level="is_night")
+        for lv in levels:
+            d = daily.xs(lv, level=key)
             past = d.shift(1)  # never use the current day
             pers_med.append(past["med"].rolling(b["window_days"], min_periods=1).median())
             pers_spread.append(past["spread"].rolling(b["window_days"], min_periods=1).median())
             n_days.append(past["med"].rolling(b["window_days"], min_periods=1).count())
-        pm = pd.concat(pers_med, keys=[0, 1], names=["is_night"]).swaplevel().reindex(index)
-        ps = pd.concat(pers_spread, keys=[0, 1], names=["is_night"]).swaplevel().reindex(index)
-        nd = pd.concat(n_days, keys=[0, 1], names=["is_night"]).swaplevel().reindex(index).fillna(0)
+        pm = pd.concat(pers_med, keys=levels, names=[key]).swaplevel().reindex(index)
+        ps = pd.concat(pers_spread, keys=levels, names=[key]).swaplevel().reindex(index)
+        nd = pd.concat(n_days, keys=levels, names=[key]).swaplevel().reindex(index).fillna(0)
 
         pop = b["population"][sig]
-        pop_med = np.where(index.get_level_values("is_night") == 1, pop["night"][0], pop["day"][0])
-        pop_sd = np.where(index.get_level_values("is_night") == 1, pop["night"][1], pop["day"][1])
+        names = [KEYS[key][v] for v in index.get_level_values(key)]
+        pop_med = np.array([pop.get(nm, pop["day"])[0] for nm in names], dtype=float)
+        pop_sd = np.array([pop.get(nm, pop["day"])[1] for nm in names], dtype=float)
 
         w = np.clip(nd.to_numpy() / b["blend_days"], 0, 1)
         drift = np.abs(pm.to_numpy() - pop_med) / pop_sd > b["drift_z"]

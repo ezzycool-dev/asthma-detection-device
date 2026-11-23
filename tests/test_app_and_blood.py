@@ -1,0 +1,128 @@
+"""App simulator (prompts, outcomes, night mode) and blood-test helpers."""
+
+import numpy as np
+import pandas as pd
+
+from asthma_ew import blood
+from asthma_ew.app import Timeline, score, simulate
+
+
+def _timeline(n_days=2, asleep=None, spo2=97.0, p=None, confirm=0.0):
+    t = np.arange(0, n_days * 1440, 5, dtype=float)
+    n = len(t)
+    return Timeline(
+        t=t, p=np.zeros(n) if p is None else p, asleep=np.zeros(n) if asleep is None else asleep,
+        spo2_value=np.full(n, spo2), spo2_age=np.full(n, 10.0), spo2_base=np.full(n, 97.0),
+        spo2_true=np.full(n, spo2),
+        blood={"p_y_60": np.full(n, confirm), "p_sev_moderate": np.zeros(n), "p_sev_severe": np.zeros(n),
+               "p_wave": np.zeros(n)},
+    )
+
+
+def _quiet_cfg(cfg):
+    cfg = {**cfg, "blood_test": {**cfg["blood_test"], "failure_rate": 0.0}}
+    return cfg
+
+
+def test_low_risk_means_no_prompts(cfg):
+    res = simulate(_timeline(), cfg, 0.5, 0.5, 1.0, np.random.default_rng(0))
+    assert res.prompts == [] and res.alerts == []
+
+
+def test_high_risk_prompts_and_confirmed_test_alerts(cfg):
+    tl = _timeline()
+    tl.p[(tl.t >= 600) & (tl.t < 700)] = 0.9
+    tl.blood["p_y_60"][:] = 0.9
+    res = simulate(tl, _quiet_cfg(cfg), 0.5, 0.5, 1.0, np.random.default_rng(0))
+    first = res.prompts[0]
+    assert first["kind"] == "risk" and first["outcome"] == "high"
+    a = res.alerts[0]
+    assert a["kind"] == "confirmed" and 600 + 12 <= a["t"] <= 600 + 30   # start delay 2-20 + 10 min result
+    assert any(q["kind"] == "second" for q in res.prompts)               # second-wave check follows
+
+
+def test_normal_result_starts_quiet_period(cfg):
+    tl = _timeline()
+    tl.p[(tl.t >= 600) & (tl.t < 900)] = 0.6      # high, but not a clash (< 2x threshold)
+    res = simulate(tl, _quiet_cfg(cfg), 0.5, 0.5, 1.0, np.random.default_rng(0))
+    risk = [q for q in res.prompts if q["kind"] == "risk"]
+    assert risk[0]["outcome"] == "normal"
+    assert all(b["t"] >= a["t"] + 120 for a, b in zip(risk, risk[1:]))   # 2 h quiet after a normal test
+    assert res.alerts == []
+
+
+def test_clash_gets_one_retest(cfg):
+    tl = _timeline()
+    tl.p[(tl.t >= 600) & (tl.t < 620)] = 0.95     # watch very sure, blood normal
+    res = simulate(tl, _quiet_cfg(cfg), 0.4, 0.5, 1.0, np.random.default_rng(0))
+    kinds = [q["kind"] for q in res.prompts]
+    assert kinds.count("retest") == 1
+
+
+def test_missed_tests_when_nobody_answers(cfg):
+    tl = _timeline()
+    tl.p[(tl.t >= 600) & (tl.t < 700)] = 0.9
+    res = simulate(tl, cfg, 0.5, 0.5, 0.0, np.random.default_rng(0))
+    assert res.prompts and all(q["outcome"] == "missed" for q in res.prompts)
+    gaps = np.diff([q["t"] for q in res.prompts])
+    assert (gaps >= cfg["prompts"]["min_gap_min"]).all()
+
+
+def test_device_failure_is_reprompted_once(cfg):
+    c = {**cfg, "blood_test": {**cfg["blood_test"], "failure_rate": 1.0}}
+    tl = _timeline()
+    tl.p[(tl.t >= 600) & (tl.t < 610)] = 0.9
+    res = simulate(tl, c, 0.5, 0.5, 1.0, np.random.default_rng(0))
+    fails = [q for q in res.prompts if q["outcome"] == "device_failure"]
+    assert len(fails) == 2 and fails[1]["kind"] == "reprompt"
+
+
+def test_no_prompts_while_asleep_but_urgent_alert_and_morning_checkin(cfg):
+    asleep = np.zeros(576)
+    asleep[:84] = 1                               # asleep until 07:00
+    tl = _timeline(asleep=asleep)
+    tl.p[(tl.t >= 120) & (tl.t < 140)] = 0.9      # high at 2 am, SpO2 normal -> not urgent
+    res = simulate(tl, _quiet_cfg(cfg), 0.5, 0.5, 1.0, np.random.default_rng(0))
+    assert res.alerts == []
+    assert [q["kind"] for q in res.prompts][0] == "morning" and res.prompts[0]["t"] == 420
+
+    low = _timeline(asleep=asleep, spo2=91.0)
+    low.p[(low.t >= 120) & (low.t < 140)] = 0.9   # high + SpO2 drop at night -> urgent, no test
+    res = simulate(low, _quiet_cfg(cfg), 0.5, 0.5, 1.0, np.random.default_rng(0))
+    assert res.alerts[0]["kind"] == "urgent" and res.alerts[0]["grade"] == 3
+    assert res.alerts[0]["t"] == 125              # second high check in a row
+
+
+def test_score_counts_caught_false_and_grades(cfg):
+    from asthma_ew.app import Result
+    res = Result(alerts=[{"t": 970.0, "kind": "confirmed", "grade": 2},
+                         {"t": 2500.0, "kind": "confirmed", "grade": 1}],
+                 prompts=[{"t": 950.0, "kind": "risk", "outcome": "high"}])
+    s = score(res, np.arange(0, 3000, 5, dtype=float), np.array([1000.0]), np.array([3]), cfg)
+    assert s["caught_6h"] == 1 and s["lead_ge_15"] == 1 and s["leads"] == [30.0]
+    assert s["false_alerts"] == 1 and s["grades"] == [(3, 2)] and s["non_attack_prompts"] == 0
+
+
+def test_calm_baseline_uses_only_earlier_tests(cfg):
+    calm = pd.DataFrame({"t": [100.0, 200.0, 300.0, 400.0], "hist": [0.2, 0.3, 0.4, 5.0],
+                         "s1p": [1.0, 1.0, 1.0, 1.0]})
+    b = blood.calm_baseline(calm, np.array([50.0, 350.0, 450.0]), cfg)
+    assert b["calm_n"].tolist() == [0, 3, 4]
+    assert b["base_hist"].iloc[0] == cfg["calm_test"]["population"]["histamine"]
+    assert np.isclose(b["base_hist"].iloc[1], 0.3)
+
+
+def test_targets_at_marks_second_wave(cfg):
+    eps = pd.DataFrame({"onset_t": [1000.0], "severity": [3]})
+    y = blood.targets_at(np.array([970.0, 700.0, 100.0]), eps, cfg)
+    assert y["y_60"].tolist() == [1, 0, 0]
+    assert y["wave"].tolist() == [0, 1, 0]          # 5 h before -> second wave
+    assert y["sev_severe"].tolist() == [1, 1, 0]
+
+
+def test_detection_limit_hides_low_histamine(cfg):
+    rows = pd.DataFrame({"t": [0.0, 5.0], "app_exercise_recent": [0.0, 1.0]})
+    base = pd.DataFrame({"base_hist": [0.2, 0.2], "base_s1p": [1.0, 1.0], "calm_n": [5, 5]})
+    f = blood.blood_frame(rows, np.array([0.3, 1.5]), np.array([1.0, 1.2]), base, lod=1.0)
+    assert np.isnan(f["blood_hist"].iloc[0]) and f["blood_hist_below_lod"].tolist() == [1.0, 0.0]
+    assert f["blood_exercise"].tolist() == [0.0, 1.0]

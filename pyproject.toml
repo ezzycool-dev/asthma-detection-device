@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "asthma-ew"
-version = "0.1.0"
-description = "Early warning of allergy-induced asthma attacks from implant biomarkers (histamine, S1P) and wearable vitals"
+version = "0.3.0"
+description = "Early warning of allergy-induced asthma attacks from a wearable and a prompted finger-prick blood test (histamine, S1P)"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }

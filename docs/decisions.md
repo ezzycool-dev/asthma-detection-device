@@ -48,3 +48,23 @@ code uses until someone changes them (each is a config value).
 | Users | Adults (**default**) | AAMOS-00 is adults; children later |
 | Evaluation | Leave-one-person-out; event-level; two alarm limits; vs HR-only, 2-of-3 rule, v0.1 | Honest new-user test |
 | Privacy | Opt-in for all personal-data features; raw data never leaves the phone | Team principle |
+
+## Implementation defaults (v0.3, Nov 23)
+
+Choices the code had to make that the design left open. All are **default**
+and live in `configs/default.yaml`.
+
+| Decision | Choice | Why |
+| --- | --- | --- |
+| Which watch output sets the tier | 1-hour risk | Long enough to cover the 2-20 min start delay plus the 10 min result |
+| Tiers | High = tuned threshold; rising = half of it | One tuned number; rising only asks for SpO2 |
+| Threshold tuning | On calibration people: lowest high threshold with <= 1 non-attack prompt/day, then lowest confirm threshold with <= 1 false alert/week | Turns the team's alarm limits into numbers |
+| "Clash" for a retest | Blood normal while watch risk is at least 2x the high threshold | Retest only when the watch is very sure |
+| Night persistence | High on 2 checks in a row (5 min apart) | "A few minutes", at the simulator's 5-min step |
+| SpO2 drop | Below 95%, or 3+ points below your normal, within the last 60 min | Guideline cut-off plus a personal drop |
+| Background SpO2 | Tried every 30 min while still, 70% succeed | Apple Watch reads occasionally, mostly at rest |
+| Calm test | 10:00 daily, skipped asleep / after exercise / during attacks; baseline = median of last 14 | Fixed time because histamine has a daily rhythm |
+| Unanswered prompt | Repeated at most every 15 min while risk stays high | No daily maximum, but not a constant buzz |
+| HR/RR normal | Separate for rest, night/asleep and activity | Exercise alone should not look like an attack |
+| Calm tests | Used for the baseline only, never for alerts | Keeps the baseline independent of the alert path |
+| Manual tests | Not simulated | No way to know when people would test on their own |

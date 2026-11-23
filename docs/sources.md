@@ -59,3 +59,7 @@ marked **low quality** are context only and are not cited in reports.
 - GINA 2026 Strategy Report; Australian Asthma Handbook; NAEPP criteria. SpO2 cut-offs (92%, 95%).
 - Tsang KCH et al. *Scientific Data* 2023;10:370. AAMOS-00 dataset.
 - Ke G et al. LightGBM. *NeurIPS* 2017.
+
+## App design (UI references)
+
+- Baráth S. Glucose monitoring app (FreeStyle Libre 3 redesign). Figma Community design file. https://www.figma.com/community/file/1280633137808422785/glucose-monitoring-app. Layout reference for the app prototype; check the file's license before reusing assets.

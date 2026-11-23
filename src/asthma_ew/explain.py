@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import pandas as pd
 
-NAMES = {"hr": "heart rate", "rr": "breathing rate", "wheeze": "wheeze score", "histamine": "histamine", "s1p": "S1P"}
+NAMES = {"hr": "heart rate", "rr": "breathing rate", "spo2": "blood oxygen (SpO2)", "histamine": "histamine", "s1p": "S1P",
+         "blood": "blood test"}
 
 
 def describe(feature: str, value: float) -> str:
@@ -20,11 +21,13 @@ def describe(feature: str, value: float) -> str:
             return "you are not moving much" if value < 0.5 else "you are active"
         if feature == "ctx_night":
             return "it is night-time"
+        if feature == "ctx_min_since_active":
+            return "vitals have not settled since you stopped moving" if value < 60 else "you have been resting"
         return feature.replace("_", " ")
     if kind == "z":
         return f"{name} is {value:+.1f} spreads from your normal"
     if kind == "pct":
-        return f"{name} is {value:+.0f}% from your normal" if sig != "wheeze" else f"{name} is {value:+.2f} above your normal"
+        return f"{name} is {value:+.0f}% from your normal"
     if kind.startswith("rate_"):
         span = kind.split("_")[1]
         return f"{name} is {'rising' if value > 0 else 'falling'} over the last {span} min"
@@ -32,10 +35,27 @@ def describe(feature: str, value: float) -> str:
         return f"{name} is above your personal threshold"
     if kind == "hi_pop":
         return f"{name} is above the general high range"
+    if kind == "base_w":
+        return f"your {name} normal is still being learned" if value < 1 else f"your {name} normal is fully learned"
+    if kind == "q":
+        return f"{name} signal quality is {'good' if value >= 0.7 else 'poor'}"
     if kind == "sd60":
         return f"{name} has been unusually changeable over the last hour"
     if kind == "value":
-        return f"{name} level is {value:.2f}" if sig in ("histamine", "s1p", "wheeze") else f"{name} is {value:.0f}"
+        if sig == "spo2":
+            return f"{name} is {value:.0f}%"
+        return f"{name} level is {value:.2f}" if sig in ("histamine", "s1p") else f"{name} is {value:.0f}"
+    if kind == "age":
+        return f"last {name} reading was {value:.0f} min ago"
+    if kind in ("lt_mod", "lt_sev"):
+        return f"{name} is below {'95' if kind == 'lt_mod' else '92'}%"
+    if sig == "blood":
+        what = "histamine" if "hist" in kind else "S1P"
+        if "ratio" in kind:
+            return f"{what} is {value:.1f}x your calm level"
+        if "diff" in kind:
+            return f"{what} is {value:+.2f} above your calm level"
+        return f"blood test {kind.replace('_', ' ')}"
     return f"{name} ({kind.replace('_', ' ')})"
 
 

@@ -20,9 +20,11 @@ severe). 106 have an hour-level onset time and 94 only a day.
 
 ## Known limitations
 
-1. **Biomarkers are synthetic.** No public dataset pairs continuous histamine or S1P with attack labels. The generator follows published allergen-challenge shapes (early histamine spike; S1P rise in dual responders, late responses 3-8 h before onset), but the results test the pipeline and do not show clinical accuracy.
-2. **Respiratory rate and wheeze are synthetic.** The Mi Band 3 in AAMOS-00 records heart rate, steps and activity only.
-3. **Small cohort.** 22 adults; 20 have watch data, so the model uses 20.
-4. **Onset times are coarse.** About half the episodes only have a day, which limits how much the 15-minute window can be trusted.
-5. **Chronic symptoms.** One participant reports symptoms nearly every day, which the labelling rule turns into one 101-day mild episode. A real deployment would need a separate rule for chronic poor control.
-6. **Weekly questionnaire timing.** Oral steroids and hospital visits are reported weekly, so their day is estimated (steroids placed 3 days before the report).
+1. **Biomarkers are synthetic.** No public dataset pairs histamine or S1P with attack labels. The generator follows published allergen-challenge shapes (early histamine spike that clears in 15-30 min; S1P rise in dual responders, late responses 3-8 h before onset), but the results test the pipeline and do not show clinical accuracy.
+2. **Breathing rate and SpO2 are synthetic.** The Mi Band 3 in AAMOS-00 records heart rate, steps and activity only. SpO2 falls more for more severe attacks by construction, which makes severity easier to grade than it may be in reality.
+3. **People are simulated.** Whether a prompt is answered (60-80%), how long people take to start a test (2-20 min), device failures (5%) and daily calm tests are drawn at random; real behaviour will differ, and the answer rate may depend on how often the app prompts.
+4. **Exercise is a coarse label.** AAMOS-00 activity codes (walking, running) stand in for exercise; the watch's own workout detection will be better.
+5. **Small cohort.** 22 adults; 20 have watch data, so the model uses 20.
+6. **Onset times are coarse.** About half the episodes only have a day, which limits how much the 15-minute window can be trusted.
+7. **Chronic symptoms.** One participant reports symptoms nearly every day, which the labelling rule turns into one 101-day mild episode. A real deployment would need a separate rule for chronic poor control.
+8. **Weekly questionnaire timing.** Oral steroids and hospital visits are reported weekly, so their day is estimated (steroids placed 3 days before the report).

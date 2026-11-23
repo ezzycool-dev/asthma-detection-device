@@ -26,55 +26,60 @@ flowchart LR
     A -- severe, opt-in --> E[Caregiver / EMS<br/>countdown]
 ```
 
-> **Status (v0.2.0).** The design moved from a continuous implant to a
-> wearable + prompted blood test. The full logic is in
-> [`docs/design.md`](docs/design.md), every decision and its reason in
-> [`docs/decisions.md`](docs/decisions.md), and all sources in
-> [`docs/sources.md`](docs/sources.md). The code and results below are from
-> v0.1 (continuous design); v0.3 rebuilds the pipeline for the new design.
+> **Status (v0.3.0).** The code now implements the wearable + prompted
+> blood test design: a watch model, a blood-test model, and a simulator that
+> plays out the app (prompts, missed tests, device failures, calm tests, night
+> mode) so the whole system is scored the way a user would experience it. The
+> logic is in [`docs/design.md`](docs/design.md), the code map in
+> [`docs/architecture.md`](docs/architecture.md), every decision in
+> [`docs/decisions.md`](docs/decisions.md), sources in
+> [`docs/sources.md`](docs/sources.md).
 
-## Results (v0.1, continuous design)
+## Results (v0.3)
 
-Leave-one-person-out on 20 people and 121 attack episodes: the model never sees
-the person it is tested on.
+Leave-one-person-out on 20 people and 121 attack episodes: models and
+thresholds never see the person they are tested on.
 
-> **Read this first.** Heart rate, activity and attack timing are real
-> (AAMOS-00). Histamine, S1P, respiratory rate and wheeze are **synthetic**,
-> because no public dataset pairs continuous biomarkers with attack labels.
-> These numbers test the pipeline and design choices, not clinical accuracy.
+> **Read this first.** Heart rate, activity, wear time and attack timing are
+> real (AAMOS-00). Breathing rate, SpO2, histamine and S1P are **synthetic**,
+> and people's responses to prompts are simulated. These numbers test the
+> design and the code, not clinical accuracy.
 
-**Ranking quality (AUROC):**
+**Attacks caught (alert in the 6 h before onset), by alarm limits:**
 
-| Window | Full model | HR-only model | 2-of-3 rule |
-| --- | --- | --- | --- |
-| 15 min | **0.78** | 0.49 | 0.73 |
-| 1 h | **0.77** | 0.53 | 0.63 |
-| 6 h | **0.68** | 0.49 | 0.60 |
-
-**Attacks caught with at most 1 false alarm per day:**
-
-| Window | Full model | HR-only model | 2-of-3 rule |
-| --- | --- | --- | --- |
-| 15 min | **40%** | 0% | 0% |
-| 1 h | **53%** | 1% | 0% |
-| 6 h | **55%** (median 4 h warning) | 6% | 0% |
+| System | Team limits: 1 prompt/day, 1 false alert/week | Looser: 3 prompts/day, 1 false alert/day |
+| --- | --- | --- |
+| Watch + blood test (v0.2 design) | 2% | **23%** |
+| Watch only, no blood test | 2% | 7% |
+| HR-only watch + blood test | 4% (6 false alerts/week) | 22% |
+| Continuous implant (v0.1 design) | 7% | 82% |
+| 2-of-3 rule (fixed) | 64% at 46 false alerts/week | |
 
 What this shows:
 
-- **Heart rate alone does not predict attacks** in this data (AUROC near 0.5), which is why the device adds biomarker sensors.
-- **The model beats the simple rule when false alarms must stay rare.** At a looser budget (3 per day) the rule catches more 6-hour attacks (76% vs 64%), because sustained S1P makes it fire for hours. That trade-off is a design question for the team.
-- **Severity is not learnable yet** (AUROC below 0.5): the synthetic signals barely differ by severity, and real severity data is needed.
+- **The watch trigger is the weak link.** The watch model ranks the hour
+  before an attack only a little better than chance (AUROC 0.58), and the
+  watch was off for over a third of the hour before attacks in the real data.
+- **The blood test adds a lot once a test happens:** at the same loose limits
+  it triples what the watch catches alone (23% vs 7%).
+- **The team's alarm limits are very strict for this trigger.** Meeting them
+  means almost never prompting, so almost nothing is caught. That is a design
+  question, not a coding one.
+- **Severity is not learnable yet from the blood values** (AUROC below 0.5);
+  the synthetic signals barely differ by severity. SpO2 grades severe attacks
+  at the moment of an alert.
 
-Full tables: [`docs/results.md`](docs/results.md).
+Full tables: [`docs/results.md`](docs/results.md). The v0.1 results (continuous
+design) are in the v0.2.0 release of this repo.
 
 ## Run it
 
 ```bash
 pip install -e ".[dev]"
-pytest                                  # 14 tests, no data needed
+pytest                                  # 28 tests, no data needed
 # Put the AAMOS-00 CSVs in data/raw/aamos00/ (see data/README.md), then:
-python scripts/run_pipeline.py --users 113 190 217 454 473   # quick run, a few minutes
-python scripts/run_pipeline.py                               # all 20 people, about 15 minutes
+python scripts/run_pipeline.py --users 113 190 343 473 514 808   # quick run, a few minutes
+python scripts/run_pipeline.py                                   # all 20 people, about 15 minutes
 ```
 
 Every number (windows, baseline length, alert rules, model settings) is in
@@ -86,16 +91,18 @@ Every number (windows, baseline length, alert rules, model settings) is in
 src/asthma_ew/
   data.py        load AAMOS-00, 1-minute grid, signal quality
   labels.py      attack episodes and ATS/ERS severity
-  synthetic.py   histamine, S1P, respiratory rate, wheeze
-  baseline.py    personal baselines (past 14 days only)
-  features.py    causal features
+  synthetic.py   breathing rate, SpO2, histamine, S1P (hidden curves + what the app sees)
+  baseline.py    personal baselines: rest / night / active (past 14 days only)
+  features.py    causal watch features
   dataset.py     targets and sampling
   models.py      LightGBM heads
-  evaluate.py    leave-one-person-out metrics, threshold tuning
-  alerts.py      alert cooldown and opt-in EMS logic
+  blood.py       calm tests, calm baseline, blood-test model
+  app.py         the app simulated step by step, event-level scoring
+  evaluate.py    ranking metrics
+  alerts.py      opt-in EMS countdown logic
   explain.py     "why now?" explanations
   gru.py         two-branch GRU (roadmap, not trained yet)
-  pipeline.py    ties the steps together
+  pipeline.py    leave-one-person-out testing of the whole system
 scripts/run_pipeline.py
 tests/           unit tests, including a no-look-ahead check
 physiology/matlab/   the team's airway airflow model (Weibel Gens 0-16)

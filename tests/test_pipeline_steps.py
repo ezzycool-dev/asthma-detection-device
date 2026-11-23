@@ -9,8 +9,10 @@ from asthma_ew.data import minute_grid
 def _build(cfg, watch_user, episodes, seed=1):
     g = minute_grid(watch_user)
     g, prof = synthetic.generate(g, episodes, cfg, np.random.default_rng(seed))
-    b = baseline.compute(g, episodes, cfg["features"]["signals"], cfg)
-    return g, b, features.build(g, b, cfg)
+    f = cfg["features"]
+    bases = [("state", baseline.compute(g, episodes, f["watch_signals"], cfg, key="state")),
+             ("is_night", baseline.compute(g, episodes, ["spo2", *f["continuous_signals"]], cfg, key="is_night"))]
+    return g, bases, features.build(g, bases, cfg)
 
 
 def test_quality_is_zero_when_watch_not_worn(watch_user):
@@ -23,32 +25,58 @@ def test_histamine_rises_before_onset(cfg, watch_user, episodes):
     g = minute_grid(watch_user)
     g, prof = synthetic.generate(g, episodes, cfg, np.random.default_rng(3))
     onset = episodes["onset_t"].iloc[0]
-    before = g.loc[g["t"].between(onset - 600, onset - 400), "histamine"].mean()
-    near = g.loc[g["t"].between(onset - 20, onset + 20), "histamine"].max()
     # early responses spike right before onset; late responses spiked hours earlier
-    window = g.loc[g["t"].between(onset - 8 * 60, onset), "histamine"].max()
-    assert max(near, window) > before * 1.5
+    window = g.loc[g["t"].between(onset - 8 * 60, onset), "hist_true"].max()
+    assert window > prof["hist_base"] * 1.5
+
+
+def test_spo2_falls_with_severe_attack_and_is_sparse(cfg, watch_user, episodes):
+    g = minute_grid(watch_user)
+    g, _ = synthetic.generate(g, episodes, cfg, np.random.default_rng(4))
+    severe = episodes["onset_t"].iloc[1]
+    calm = g.loc[g["t"].between(severe - 600, severe - 300), "spo2_true"].mean()
+    during = g.loc[g["t"].between(severe + 20, severe + 60), "spo2_true"].mean()
+    assert calm - during > 3
+    assert g["spo2"].notna().mean() < 0.05          # background readings are rare
+    assert "wheeze" not in g.columns
 
 
 def test_baseline_uses_only_past_days(cfg, watch_user, episodes):
-    g, b, _ = _build(cfg, watch_user, episodes)
+    _, bases, _ = _build(cfg, watch_user, episodes)
+    b = bases[0][1]
     # day 0 has no past data -> pure population prior (personal weight 0)
     assert b.loc[b["day"] == 0, "hr_base_w"].max() == 0
     # later days blend in personal data
     assert b.loc[b["day"] == 10, "hr_base_w"].max() > 0
 
 
+def test_activity_has_its_own_normal(cfg, watch_user, episodes):
+    _, bases, _ = _build(cfg, watch_user, episodes)
+    b = bases[0][1]
+    assert set(b["state"]) == {0, 1, 2}
+    # with no activity data the active normal stays at the population value (higher HR)
+    assert b.loc[b["state"] == 2, "hr_base"].mean() > b.loc[b["state"] == 0, "hr_base"].mean()
+
+
 def test_features_have_no_look_ahead(cfg, watch_user, episodes):
     """Changing the future must not change features at an earlier minute."""
-    g, b, f1 = _build(cfg, watch_user, episodes)
+    g, bases, f1 = _build(cfg, watch_user, episodes)
     g2 = g.copy()
     cut = 12 * 1440
-    g2.loc[g2["t"] > cut, ["hr", "rr", "histamine", "s1p", "wheeze"]] *= 3
-    f2 = features.build(g2, b, cfg)
+    g2.loc[g2["t"] > cut, ["hr", "rr", "spo2", "histamine", "s1p"]] *= 0.9
+    f2 = features.build(g2, bases, cfg)
     cols = [c for c in f1.columns if c not in ("user_key", "t")]
     a = f1.loc[f1["t"] <= cut, cols].to_numpy()
     c = f2.loc[f2["t"] <= cut, cols].to_numpy()
     assert np.allclose(a, c, equal_nan=True)
+
+
+def test_watch_model_never_sees_blood_values(cfg, watch_user, episodes):
+    _, _, f = _build(cfg, watch_user, episodes)
+    cols = features.feature_columns(f, "watch")
+    assert not any(c.startswith(("histamine", "s1p", "blood", "app_")) for c in cols)
+    assert any(c.startswith("spo2_") for c in cols)
+    assert all(c.startswith(("hr_", "ctx_", "profile_")) for c in features.feature_columns(f, "hr"))
 
 
 def test_targets_and_exclusion(cfg, watch_user, episodes):

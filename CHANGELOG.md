@@ -1,5 +1,28 @@
 # Changelog
 
+## v0.3.0 (2026-11-23): pipeline rebuilt for the wearable + blood test design
+
+- Synthetic signals: wheeze removed; histamine and S1P are plasma values read
+  only when a simulated test is started; SpO2 added (falls with attack
+  severity; sparse background readings); exercise raises S1P.
+- Baselines: HR and RR compared to your normal at rest, at night and while
+  active.
+- Watch model: risk of an attack in 15 min / 1 h / 6 h from HR, RR and sparse
+  SpO2 (`features.py`, `models.py`).
+- Blood model (`blood.py`): daily calm tests and calm baseline; outputs
+  confirm (attack within 1 h), moderate+, severe, second wave; 1 ng/mL
+  histamine detection-limit stress test.
+- App simulator (`app.py`): risk tiers, on-demand SpO2, prompts, missed tests,
+  device failures with one re-prompt, 10 min results, retest on clash, quiet
+  period, cooldown, second test, urgent tier, night mode, morning check-in.
+- Evaluation: leave-one-person-out with thresholds tuned on calibration people
+  for the team's alarm limits; event-level scoring; answer rates 40-80%;
+  comparators (HR-only, watch only, 2-of-3 rule, v0.1 continuous design).
+- `configs/design_v0.2.yaml` merged into `configs/default.yaml`.
+- Implementation defaults logged in `docs/decisions.md`.
+- 28 tests (app simulator, blood helpers, no look-ahead).
+- Finding: the watch trigger is the weak link (see README).
+
 ## v0.2.0 (2026-11-19): design update
 
 Design and documentation release. No pipeline code changes; coding for the
@@ -13,7 +36,8 @@ new design starts in v0.3.
   so missed tests and device failures are told apart.
 - Night mode following the Dexcom / FreeStyle Libre approach.
 - New docs: `docs/design.md` (app and model flows), `docs/decisions.md`,
-  `docs/sources.md`; new parameters in `configs/design_v0.2.yaml`.
+  `docs/sources.md`; new parameters in `configs/design_v0.2.yaml` (merged into
+  `configs/default.yaml` in v0.3).
 - v0.1 results kept for reference; they describe the continuous design.
 
 ## v0.1.0 (2026-11-17)

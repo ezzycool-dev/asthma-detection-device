@@ -1,23 +1,33 @@
-"""Step 2: synthetic histamine, S1P, respiratory rate and wheeze-score signals.
+"""Step 2: synthetic histamine, S1P, breathing rate and SpO2 around real attacks.
 
-No dataset pairs continuous biomarkers with attack labels, so we attach
+No dataset pairs these signals with attack labels, so we attach
 physiologically shaped synthetic signals to REAL AAMOS-00 people and attack
 times. Each attack gets an allergen exposure 5-30 min before onset:
 
-  histamine - fast spike (plasma peak ~10 min after exposure), read by an
-              interstitial-fluid sensor -> delayed and scaled
-  S1P       - read in plasma; rises over ~45 min and stays up for hours, but
-              only in "dual responders" (people who go on to a late response);
-              the rise grows with attack severity. For dual responders, about
-              half of attacks are LATE responses: the exposure and early
-              histamine reaction happen 3-8 h before the attack, and S1P stays
-              raised until it arrives (what the second-wave forecast learns)
-  RR        - drifts up before onset, also rises with physical activity
-  wheeze    - the 0-1 score a separate audio classifier would output; a late
-              sign that appears around onset
+  histamine - plasma; fast spike ~10 min after exposure, clears with a ~15 min
+              half-life (so a late test can miss it)
+  S1P       - plasma; rises over ~45 min and stays up for hours, but only in
+              "dual responders" (people who go on to a late response); the
+              rise grows with attack severity. For dual responders about half
+              of attacks are LATE responses: the exposure and early reaction
+              happen 3-8 h before the attack, and S1P stays raised until it
+              arrives (the "second wave"). Exercise also raises S1P a little.
+  RR        - drifts up in the last hour before onset; also rises with activity
+  SpO2      - falls from ~30 min before onset, more for more severe attacks
 
-Some exposures cause a histamine blip with no attack, so the model cannot
-simply treat every spike as an attack.
+What the app actually SEES (the model never gets the hidden curves):
+  hr, rr     every minute (from the watch)
+  spo2       only now and then: background readings while still, about every
+             30 min; on-demand readings are taken later by the app simulator
+  histamine, s1p   only when a blood test is taken (app simulator)
+
+The hidden "true" curves are kept as hist_true, s1p_true and spo2_true so the
+app simulator can read them at the moment of a test or an on-demand SpO2
+reading. Continuous noisy copies (histamine, s1p) are kept only for the v0.1
+comparator (the old implant design).
+
+Some exposures cause a histamine blip with no attack, so a high histamine
+value alone does not always mean an attack.
 
 All shapes and numbers come from configs/default.yaml.
 """
@@ -55,40 +65,46 @@ def _plateau(t: np.ndarray, start: float, rise: float, hold: float, fall: float)
 def user_profile(rng: np.random.Generator, cfg: dict) -> dict:
     """Random per-person physiology (baselines, dual-responder status)."""
     s = cfg["synthetic"]
-    h, p, r = s["histamine"], s["s1p"], s["rr"]
+    h, p, r, o = s["histamine"], s["s1p"], s["rr"], s["spo2"]
     return {
         "hist_base": max(0.05, rng.normal(h["baseline_mean"], h["baseline_sd"])),
         "s1p_base": max(0.4, rng.normal(p["baseline_mean"], p["baseline_sd"])),
         "rr_day": rng.normal(r["day_mean"], 1.0),
         "rr_night": rng.normal(r["night_mean"], 1.0),
+        "spo2_day": float(np.clip(rng.normal(o["day_mean"], o["person_sd"]), 94.5, 99.5)),
         "dual_responder": bool(rng.random() < p["dual_responder_prob"]),
     }
 
 
-def generate(grid: pd.DataFrame, episodes: pd.DataFrame, cfg: dict, rng: np.random.Generator) -> pd.DataFrame:
-    """Add histamine, s1p, rr, wheeze and their quality scores to one user's grid.
+def generate(grid: pd.DataFrame, episodes: pd.DataFrame, cfg: dict, rng: np.random.Generator):
+    """Add the synthetic signals to one user's minute grid.
 
-    Returns (grid_with_signals, profile) where profile holds the person's
-    random physiology (kept for analysis only, never given to the model).
+    Returns (grid_with_signals, profile). The profile holds the person's random
+    physiology and the attack type of each episode (kept for analysis only,
+    never given to the model).
     """
     s = cfg["synthetic"]
-    h, p, rr_cfg, wz = s["histamine"], s["s1p"], s["rr"], s["wheeze"]
+    h, p, rr_cfg, o = s["histamine"], s["s1p"], s["rr"], s["spo2"]
     t = grid["t"].to_numpy(dtype=float)
     n = len(t)
     prof = user_profile(rng, cfg)
     minute_of_day = t % 1440
+    night = grid["is_night"].to_numpy() == 1
 
     hist = np.full(n, prof["hist_base"]) + h["circadian_amp"] * np.sin(2 * np.pi * minute_of_day / 1440)
     s1p = np.full(n, prof["s1p_base"])
-    rr = np.where(grid["is_night"].to_numpy() == 1, prof["rr_night"], prof["rr_day"]).astype(float)
-    wheeze = np.full(n, wz["base"])
+    rr = np.where(night, prof["rr_night"], prof["rr_day"]).astype(float)
+    spo2 = np.where(night, prof["spo2_day"] + o["night_offset"], prof["spo2_day"]).astype(float)
 
     lead_lo, lead_hi = s["exposure_lead_min"]
     late_lo, late_hi = s["late_lead_hours"]
+    kinds = []
     for _, e in episodes.iterrows():
-        k = SEVERITY_SCALE[int(e["severity"])]
+        sev = int(e["severity"])
+        k = SEVERITY_SCALE[sev]
         onset = float(e["onset_t"])
         late = prof["dual_responder"] and rng.random() < s["late_response_prob"]
+        kinds.append("late" if late else "early")
         if late:  # early reaction hours before, then the late attack (the "second wave")
             exposure = onset - 60 * rng.uniform(late_lo, late_hi)
         else:
@@ -102,7 +118,8 @@ def generate(grid: pd.DataFrame, episodes: pd.DataFrame, cfg: dict, rng: np.rand
         s1p += prof["s1p_base"] * rise * _plateau(t, exposure, p["rise_min"], hold, 120)
         rr_start = max(exposure, onset - 60)  # breathing changes in the last hour before onset
         rr += rr_cfg["attack_rise"] * k * _plateau(t, rr_start, onset - rr_start + 30, 120, 240)
-        wheeze += (wz["attack_peak"] * k - wz["base"]) * _plateau(t, onset, 30, 90, 180)
+        drop = o["attack_drop"][sev] * rng.uniform(0.7, 1.3)
+        spo2 -= drop * _plateau(t, onset - o["drop_start_min"], o["drop_start_min"] + 30, 120, 240)
 
     # Exposures with no attack: a smaller histamine blip only
     weeks = n / (7 * 1440)
@@ -111,31 +128,37 @@ def generate(grid: pd.DataFrame, episodes: pd.DataFrame, cfg: dict, rng: np.rand
         blip = rng.uniform(0.3, 0.6) * (h["peak_mean"] - prof["hist_base"])
         hist += blip * _spike(t, start, h["rise_min"], h["decay_halflife_min"])
 
-    # Activity raises RR (context the model must learn to discount)
-    active = grid["activity"].isin(["walk", "running", "activity_high"]).to_numpy()
+    # Activity raises RR, and exercise raises plasma S1P for ~30 min after
+    active = grid["active"].to_numpy() == 1
     rr += rr_cfg["activity_rise"] * active * rng.uniform(0.5, 1.0, n)
-
-    # Plasma -> interstitial fluid for histamine: delay then scale
-    delay = int(h["fluid_delay_min"])
-    hist_isf = np.concatenate([np.full(delay, hist[0]), hist[:-delay]]) if delay > 0 else hist
-    hist_isf = hist_isf * h["fluid_scale"]
+    recent_active = pd.Series(active.astype(float)).rolling(30, min_periods=1).max().to_numpy()
+    s1p += prof["s1p_base"] * p["exercise_rise_pct"] * recent_active
 
     out = grid.copy()
-    out["histamine"] = hist_isf + rng.normal(0, h["noise_sd"], n)
+    out["hist_true"] = hist
+    out["s1p_true"] = s1p
+    out["spo2_true"] = np.clip(spo2 + rng.normal(0, o["noise_sd"], n), 80, 100)
+    # v0.1 comparator: continuous implant readings
+    out["histamine"] = hist + rng.normal(0, h["noise_sd"], n)
     out["s1p"] = s1p + rng.normal(0, p["noise_sd"], n)
     out["rr"] = rr + rng.normal(0, rr_cfg["sd"], n)
-    out["wheeze"] = np.clip(wheeze + rng.normal(0, wz["noise_sd"], n), 0, 1)
 
-    # Quality scores: implant sensors warm up for 60 min every 14 days and
-    # drop out ~1% of minutes; wheeze audio is less reliable while moving;
-    # RR comes from the watch, so it shares the HR quality.
-    since_start = t - t[0]
-    warmup = (since_start % (14 * 1440)) < 60
+    # Background SpO2: tried every 30 min, only while still and worn
+    w = cfg["wearable"]
+    still = (grid["activity"].isin(["sedentary", "sleep", "other"]) & (grid["q_hr"] > 0)).to_numpy()
+    slot = (t % w["spo2_background_interval_min"]) == 0
+    took = slot & still & (rng.random(n) < w["spo2_background_success"])
+    reading = np.minimum(np.round(out["spo2_true"].to_numpy() + rng.normal(0, w["spo2_read_noise_sd"], n)), 100)
+    out["spo2"] = np.where(took, reading, np.nan)
+
+    # Quality: RR comes from the watch, so it shares the HR quality; the
+    # continuous comparator assumes ~1% dropouts.
     for name in ["histamine", "s1p"]:
-        q = np.where(warmup | (rng.random(n) < 0.01), 0.0, 1.0)
+        q = np.where(rng.random(n) < 0.01, 0.0, 1.0)
         out[f"q_{name}"] = q
         out.loc[q == 0, name] = np.nan
     out["q_rr"] = out["q_hr"]
     out.loc[out["q_rr"] == 0, "rr"] = np.nan
-    out["q_wheeze"] = np.where(active, 0.6, 1.0)
+    out["q_spo2"] = out["spo2"].notna().astype(float)
+    prof["episode_kind"] = kinds
     return out, prof

@@ -24,6 +24,7 @@ ACTIVITY_GROUPS = {
     "activity_high": {17},
     "sleep": {106, 112, 121, 122, 123},
 }
+ACTIVE = ("walk", "running", "activity_high")
 CODE_TO_GROUP = {code: g for g, codes in ACTIVITY_GROUPS.items() for code in codes}
 
 FILES = {
@@ -70,6 +71,10 @@ def minute_grid(watch_user: pd.DataFrame) -> pd.DataFrame:
       q_hr      - heart-rate quality score 0..1 (0 when not worn, charging,
                   missing or physiologically implausible)
       is_night  - 1 between 23:00 and 06:59
+      asleep    - 1 when the watch's sleep detection says asleep (night mode)
+      active    - 1 while walking, running or highly active
+      state     - which "normal" HR and RR are compared to:
+                  0 = awake at rest, 1 = night / asleep, 2 = active
     """
     t = np.arange(watch_user["t"].min(), watch_user["t"].max() + 1)
     g = watch_user.set_index("t").reindex(t)
@@ -88,4 +93,7 @@ def minute_grid(watch_user: pd.DataFrame) -> pd.DataFrame:
     minute_of_day = g["t"] % MIN_PER_DAY
     g["day"] = g["t"] // MIN_PER_DAY
     g["is_night"] = ((minute_of_day >= 23 * 60) | (minute_of_day < 7 * 60)).astype(int)
-    return g[["user_key", "t", "day", "is_night", "activity", "steps", "hr", "q_hr"]]
+    g["asleep"] = (g["activity"] == "sleep").astype(int)
+    g["active"] = g["activity"].isin(ACTIVE).astype(int)
+    g["state"] = np.where(g["active"] == 1, 2, np.where((g["is_night"] == 1) | (g["asleep"] == 1), 1, 0))
+    return g[["user_key", "t", "day", "is_night", "asleep", "active", "state", "activity", "steps", "hr", "q_hr"]]

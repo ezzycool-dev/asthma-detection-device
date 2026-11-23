@@ -1,4 +1,25 @@
-"""Glue code: run every step for every person, then leave-one-person-out testing."""
+"""Glue code: build every person's data, then leave-one-person-out testing of
+the whole system (watch model -> prompt -> blood test -> blood model -> alert).
+
+For each test person:
+  1. Split the other people into a FIT group (trains the models) and a
+     CALIBRATION group (~20%, tunes the thresholds). The test person is used
+     for nothing but scoring.
+  2. Train the watch model, the blood model and the comparators on FIT.
+  3. Tune thresholds by simulating the app on CALIBRATION people:
+       high-risk threshold  -> lowest one with <= 1 non-attack prompt per day
+       confirm threshold    -> lowest one with <= 1 false attack alert per week
+  4. Simulate the app on the test person and score it event by event.
+
+Systems compared (same people, same attacks):
+  Watch + blood test            the v0.2 design (also at 60/80/40% answer rates
+                                and with a 1 ng/mL histamine detection limit)
+  HR-only watch + blood test    watch model given heart rate only
+  Watch only (no blood test)    alert straight from the watch model
+  2-of-3 rule (HR, RR)          the team's original rule, alerting directly
+  Continuous biomarkers (v0.1)  the old implant design: histamine and S1P
+                                every minute, alerting directly
+"""
 
 from __future__ import annotations
 
@@ -7,11 +28,12 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
-from . import baseline, dataset, features, labels, synthetic
+from . import baseline, blood, dataset, features, labels, synthetic
+from .app import Timeline, score, simulate
 from .data import load_tables, load_watch, minute_grid
-from .evaluate import event_metrics, minute_metrics, sensitivity_at_budget, threshold_for_event_sensitivity
+from .evaluate import minute_metrics
 from .explain import why_now
-from .models import LIKELIHOOD_HEADS, SEVERITY_HEADS, TreeModel
+from .models import LIKELIHOOD_HEADS, TreeModel
 from .rules import RULE_THRESHOLD, two_of_three_score
 
 
@@ -21,18 +43,26 @@ class UserData:
     train: pd.DataFrame
     test: pd.DataFrame
     episodes: pd.DataFrame
+    hidden: dict
+    calm: dict = field(default_factory=dict)       # answer rate -> calm tests
+    events: dict = field(default_factory=dict)     # "main" / "lod" -> blood training events
     profile: dict = field(default_factory=dict)
 
 
+def answer_rates(cfg: dict) -> list[float]:
+    a = cfg["adherence"]
+    return [a["answer_rate"], *a["scenarios"]]
+
+
 def prepare(cfg: dict, raw_dir: str, users: list[int] | None = None, log=print) -> dict[int, UserData]:
-    """Steps 1-5 for every person with watch data."""
+    """Labels, synthetic signals, baselines, features, calm tests and blood training events per person."""
     tables = load_tables(raw_dir)
     watch = load_watch(raw_dir)
     evidence = labels.daily_evidence(tables, cfg)
     episodes = labels.build_episodes(evidence, cfg)
-    allergic = labels.allergy_days(tables["daily"]) if "daily" in tables else set()
-    episodes["allergy_trigger"] = [(u, d) in allergic for u, d in zip(episodes["user_key"], episodes["start_day"])]
     patients = tables["patient"].set_index("user_key")
+    f = cfg["features"]
+    lod = cfg["blood_test"]["histamine_lod_stress_ng_ml"]
 
     out = {}
     for uid in sorted(watch["user_key"].unique()):
@@ -42,122 +72,247 @@ def prepare(cfg: dict, raw_dir: str, users: list[int] | None = None, log=print) 
         grid = minute_grid(watch[watch["user_key"] == uid])
         eps = episodes[(episodes["user_key"] == uid) & (episodes["onset_t"].between(grid["t"].min(), grid["t"].max()))]
         grid, prof = synthetic.generate(grid, eps, cfg, rng)
-        base = baseline.compute(grid, eps, cfg["features"]["signals"], cfg)
+        bases = [("state", baseline.compute(grid, eps, f["watch_signals"], cfg, key="state")),
+                 ("is_night", baseline.compute(grid, eps, ["spo2", *f["continuous_signals"]], cfg, key="is_night"))]
         prof_feats = features.profile_features(patients.loc[uid]) if uid in patients.index else {}
-        feats = features.build(grid, base, cfg, prof_feats)
+        feats = features.build(grid, bases, cfg, prof_feats)
         rows = dataset.add_targets(feats, eps, cfg)
-        out[uid] = UserData(uid, dataset.sample(rows, cfg, True), dataset.sample(rows, cfg, False), eps, prof)
-        log(f"  user {uid}: {len(eps)} episodes, {len(out[uid].train):,} train rows")
+        hidden = {
+            "t0": int(grid["t"].iloc[0]),
+            "hist_true": grid["hist_true"].to_numpy(), "s1p_true": grid["s1p_true"].to_numpy(),
+            "spo2_true": grid["spo2_true"].to_numpy(), "asleep": grid["asleep"].to_numpy(),
+            "exercise_recent": feats["app_exercise_recent"].to_numpy(),
+        }
+        d = UserData(uid, dataset.sample(rows, cfg, True), dataset.sample(rows, cfg, False), eps, hidden, profile=prof)
+        for a in answer_rates(cfg):
+            d.calm[a] = blood.calm_tests(hidden, eps, cfg, np.random.default_rng([cfg["seed"], int(uid), int(a * 100)]), a)
+        main_calm = d.calm[cfg["adherence"]["answer_rate"]]
+        for key, lv in [("main", None), ("lod", lod)]:
+            d.events[key] = blood.training_events(d.test, hidden, eps, main_calm, cfg,
+                                                  np.random.default_rng([cfg["seed"], int(uid), 99]), lv)
+        out[uid] = d
+        log(f"  user {uid}: {len(eps)} episodes, {len(d.train):,} watch rows, "
+            f"{len(d.events['main']):,} blood examples, {len(main_calm)} calm tests")
     return out
 
 
-def _thresholds(model: TreeModel, data: dict, calib_users: list, heads: list[str], cfg: dict) -> dict:
-    """Alert threshold per window, tuned on calibration people (never the test person)."""
-    step = cfg["targets"]["quiet_subsample_every"]
-    out = {}
-    preds = {v: model.predict(data[v].test) for v in calib_users}
-    for h in heads:
-        people = [(data[v].test["t"].to_numpy(float), preds[v][f"p_{h}"].to_numpy(),
-                   data[v].episodes["onset_t"].to_numpy(float)) for v in calib_users]
-        out[h] = threshold_for_event_sensitivity(people, int(h.split("_")[1]), cfg["alerts"]["cooldown_min"],
-                                                 step, cfg["alerts"]["sensitivity_target"])
-    return out
+# ------------------------------------------------------------------ timelines --
 
+def blood_predictions(model: TreeModel, d: UserData, cfg: dict, answer_rate: float, lod: float | None) -> dict:
+    """Blood-model outputs if a test were started at each 5-min check."""
+    t = d.test["t"].to_numpy(dtype=float)
+    rng = np.random.default_rng([cfg["seed"], int(d.user_key), int(answer_rate * 100), 7])
+    h, s = blood.measure(d.hidden, t, cfg, rng)
+    frame = blood.blood_frame(d.test, h, s, blood.calm_baseline(d.calm[answer_rate], t, cfg), lod)
+    pred = model.predict(frame)
+    return {c: pred[c].to_numpy() for c in pred.columns}
+
+
+def timeline(d: UserData, p: np.ndarray, blood_p: dict | None) -> Timeline:
+    r = d.test
+    idx = (r["t"].to_numpy() - d.hidden["t0"]).astype(int)
+    return Timeline(
+        t=r["t"].to_numpy(dtype=float), p=np.asarray(p, dtype=float), asleep=r["ctx_asleep"].to_numpy(),
+        spo2_value=r["spo2_value"].to_numpy(dtype=float), spo2_age=r["spo2_age"].fillna(np.inf).to_numpy(dtype=float),
+        spo2_base=r["app_spo2_base"].to_numpy(dtype=float), spo2_true=d.hidden["spo2_true"][idx],
+        blood=blood_p or {},
+    )
+
+
+def run_person(tl: Timeline, d: UserData, cfg: dict, thr: tuple, answer: float, mode: str, tag: int) -> dict:
+    rng = np.random.default_rng([cfg["seed"], int(d.user_key), tag])
+    res = simulate(tl, cfg, thr[0], thr[1], answer, rng, mode)
+    eps = d.episodes.sort_values("onset_t")
+    return score(res, tl.t, eps["onset_t"].to_numpy(dtype=float), eps["severity"].to_numpy(), cfg)
+
+
+def _rate(scores: list[dict], num: str, per_days: float) -> float:
+    days = sum(s["days"] for s in scores)
+    return sum(s[num] for s in scores) / days * per_days if days else np.nan
+
+
+def limit_name(lim: dict) -> str:
+    return f"{lim['non_attack_prompts_per_day']:g} prompt/day, {lim['false_attack_alerts_per_week']:g} false alert/week"
+
+
+def tune(calib: list[tuple[Timeline, UserData]], cfg: dict, mode: str, lim: dict) -> tuple[float, float]:
+    """Pick (high-risk threshold, confirm threshold) on calibration people for alarm limits `lim`."""
+    answer = cfg["adherence"]["answer_rate"]
+    all_p = np.concatenate([tl.p for tl, _ in calib])
+
+    def run(th):
+        return [run_person(tl, d, cfg, th, answer, mode, 1) for tl, d in calib]
+
+    if mode == "watch_only":
+        for q in np.unique(np.quantile(all_p, np.linspace(0.8, 0.99999, 40))):
+            if _rate(run((q, np.inf)), "false_alerts", 7) <= lim["false_attack_alerts_per_week"]:
+                return float(q), np.inf
+        return float(all_p.max()) + 1e-9, np.inf
+
+    high = float(np.quantile(all_p, 0.99999))
+    for q in np.unique(np.quantile(all_p, np.linspace(0.8, 0.99999, 30))):
+        if _rate(run((q, 0.5)), "non_attack_prompts", 1) <= lim["non_attack_prompts_per_day"]:
+            high = float(q)
+            break
+    rise = high * cfg["alerts"]["rising_fraction"]
+    pc = np.concatenate([tl.blood["p_y_60"][tl.p >= rise] for tl, _ in calib])
+    cands = np.unique(np.quantile(pc, np.linspace(0.0, 0.999, 30))) if len(pc) else np.array([0.5])
+    for c in cands:
+        if _rate(run((high, c)), "false_alerts", 7) <= lim["false_attack_alerts_per_week"]:
+            return high, float(c)
+    return high, float(cands[-1]) + 1e-9
+
+
+# ----------------------------------------------------------------------- LOPO --
 
 def run_lopo(cfg: dict, data: dict[int, UserData], log=print) -> dict:
-    """Leave-one-person-out: train on everyone else, test on the person left out."""
     users = sorted(data)
-    feat_all = features.feature_columns(data[users[0]].train)
-    feat_hr = features.feature_columns(data[users[0]].train, only="hr")
+    first = data[users[0]].train
+    cols = {g: features.feature_columns(first, g) for g in ("watch", "hr", "continuous")}
+    head = cfg["alerts"]["risk_head"]
+    main_a = cfg["adherence"]["answer_rate"]
+    lod = cfg["blood_test"]["histamine_lod_stress_ng_ml"]
     rng = np.random.default_rng(cfg["seed"])
-    preds, fold_info, example = [], [], None
+    scores, watch_preds, blood_preds, thresholds = [], [], [], []
+    example = None
 
     for i, u in enumerate(users, 1):
         others = [v for v in users if v != u]
-        calib_users = list(rng.choice(others, size=max(2, len(others) // 5), replace=False))
-        fit_users = [v for v in others if v not in calib_users]  # tuning never touches the test person
-        train = pd.concat([data[v].train for v in fit_users], ignore_index=True)
-        test = data[u].test
+        n_cal = max(2, int(round(len(others) * cfg["alerts"]["calibration_share"])))
+        calib = [int(v) for v in rng.choice(others, size=n_cal, replace=False)]
+        fit = [v for v in others if v not in calib]
+        train = pd.concat([data[v].train for v in fit], ignore_index=True)
 
-        full = TreeModel(cfg, feat_all).fit(train)
-        hr_only = TreeModel(cfg, feat_hr, heads=LIKELIHOOD_HEADS).fit(train)
-        thr_full = _thresholds(full, data, calib_users, LIKELIHOOD_HEADS, cfg)
-        thr_hr = _thresholds(hr_only, data, calib_users, LIKELIHOOD_HEADS, cfg)
+        m_watch = TreeModel(cfg, cols["watch"], heads=LIKELIHOOD_HEADS).fit(train)
+        m_hr = TreeModel(cfg, cols["hr"], heads=[head]).fit(train)
+        m_cont = TreeModel(cfg, cols["continuous"], heads=[head]).fit(train)
+        del train
+        b_cols = blood.blood_columns(data[fit[0]].events["main"], cols["watch"])
+        m_blood = {k: TreeModel(cfg, b_cols, heads=blood.BLOOD_HEADS).fit(
+            pd.concat([data[v].events[k] for v in fit], ignore_index=True)) for k in ("main", "lod")}
 
-        p = test[["user_key", "t", *LIKELIHOOD_HEADS, *SEVERITY_HEADS]].copy()
-        p = p.join(full.predict(test))
-        p = p.join(hr_only.predict(test).add_prefix("hr_"))
-        p["rule"] = two_of_three_score(test, cfg["features"]["signals"])
-        preds.append(p)
-        fold_info.append({"user": u, "thr_full": thr_full, "thr_hr": thr_hr})
+        def preds(v):
+            r = data[v].test
+            return {"watch": m_watch.predict(r), "hr": m_hr.predict(r)[f"p_{head}"].to_numpy(),
+                    "cont": m_cont.predict(r)[f"p_{head}"].to_numpy(),
+                    "rule": two_of_three_score(r, cfg["features"]["watch_signals"])}
 
-        if example is None and test["y_60"].sum() > 0:
-            j = p.loc[test["y_60"] == 1, "p_y_60"].idxmax()
-            contrib = full.contributions(test.loc[[j]], "y_60").iloc[0]
-            example = {"user": int(u), "minutes_before_onset": float(test.loc[j, "time_to_onset"]),
-                       "p_y_60": float(p.loc[j, "p_y_60"]), "reasons": why_now(contrib, test.loc[j])}
-        log(f"  fold {i}/{len(users)} (test user {u}) done")
+        pc = {v: preds(v) for v in calib + [u]}
+        bp = {v: blood_predictions(m_blood["main"], data[v], cfg, main_a, None) for v in calib + [u]}
+        bp_lod = {v: blood_predictions(m_blood["lod"], data[v], cfg, main_a, lod) for v in calib + [u]}
 
-    return {"predictions": pd.concat(preds, ignore_index=True), "folds": fold_info, "example": example}
+        def watch_p(v):
+            return pc[v]["watch"][f"p_{head}"].to_numpy()
+
+        systems = {
+            "Watch + blood test": (watch_p, bp, "system"),
+            "Watch + blood test, 1 ng/mL histamine limit": (watch_p, bp_lod, "system"),
+            "HR-only watch + blood test": (lambda v: pc[v]["hr"], bp, "system"),
+            "Watch only (no blood test)": (watch_p, None, "watch_only"),
+            "Continuous biomarkers (v0.1 design)": (lambda v: pc[v]["cont"], None, "watch_only"),
+        }
+        fold_thr = {"user": int(u)}
+        main_lim = cfg["alerts"]["limits"]
+        for lim in [main_lim, *cfg["alerts"].get("looser_limits", [])]:
+            lname = limit_name(lim)
+            for name, (pf, bmap, mode) in systems.items():
+                if lim is not main_lim and "limit" in name:
+                    continue
+                cal = [(timeline(data[v], pf(v), bmap[v] if bmap else None), data[v]) for v in calib]
+                thr = tune(cal, cfg, mode, lim)
+                fold_thr[f"{name} | {lname}"] = thr
+                tl = timeline(data[u], pf(u), bmap[u] if bmap else None)
+                scores.append({"system": name, "limits": lname, "answer_rate": main_a, "user": int(u),
+                               **run_person(tl, data[u], cfg, thr, main_a, mode, 2)})
+                if name == "Watch + blood test" and lim is main_lim:
+                    for a in cfg["adherence"]["scenarios"]:
+                        tla = timeline(data[u], pf(u), blood_predictions(m_blood["main"], data[u], cfg, a, None))
+                        scores.append({"system": name, "limits": lname, "answer_rate": a, "user": int(u),
+                                       **run_person(tla, data[u], cfg, thr, a, mode, 2)})
+        rule_tl = timeline(data[u], pc[u]["rule"], None)
+        scores.append({"system": "2-of-3 rule (HR, RR)", "limits": "fixed rule", "answer_rate": main_a,
+                       "user": int(u),
+                       **run_person(rule_tl, data[u], cfg, (RULE_THRESHOLD, np.inf), main_a, "watch_only", 2)})
+        thresholds.append(fold_thr)
+
+        r = data[u].test
+        wp = r[["user_key", "t", *LIKELIHOOD_HEADS]].copy().join(pc[u]["watch"])
+        wp["hr_p"], wp["cont_p"], wp["rule"] = pc[u]["hr"], pc[u]["cont"], pc[u]["rule"]
+        watch_preds.append(wp)
+        ev = data[u].events["main"]
+        blood_preds.append(ev[["user_key", "t", *blood.BLOOD_HEADS, "y_360"]].copy().join(m_blood["main"].predict(ev)))
+
+        if example is None and r[head].sum() > 0:
+            j = wp.loc[r[head] == 1, f"p_{head}"].idxmax()
+            contrib = m_watch.contributions(r.loc[[j]], head).iloc[0]
+            example = {"user": int(u), "minutes_before_onset": float(r.loc[j, "time_to_onset"]),
+                       "p": float(wp.loc[j, f"p_{head}"]), "reasons": why_now(contrib, r.loc[j])}
+        main = [s for s in scores if s["user"] == u and s["system"] == "Watch + blood test"
+                and s["answer_rate"] == main_a and s["limits"] == limit_name(main_lim)][0]
+        log(f"  fold {i}/{len(users)} (test user {u}): {main['caught_6h']}/{main['n_attacks']} attacks caught, "
+            f"{main['false_alerts']} false alerts, {main['prompts']} prompts in {main['days']:.0f} days")
+
+    return {"scores": scores, "watch_preds": pd.concat(watch_preds, ignore_index=True),
+            "blood_preds": pd.concat(blood_preds, ignore_index=True), "thresholds": thresholds, "example": example}
+
+
+# -------------------------------------------------------------------- summary --
+
+def _system_row(group: list[dict]) -> dict:
+    n = sum(s["n_attacks"] for s in group)
+    leads = [x for s in group for x in s["leads"]]
+    grades = [g for s in group for g in s["grades"]]
+    sev_true = [g for g in grades if g[0] == 3]
+    prompted = sum(s["tests_taken"] + s["tests_missed"] for s in group)
+    return {
+        "attacks": n,
+        "caught_6h": sum(s["caught_6h"] for s in group) / n if n else np.nan,
+        "caught_1h": sum(s["caught_1h"] for s in group) / n if n else np.nan,
+        "lead_ge_15": sum(s["lead_ge_15"] for s in group) / n if n else np.nan,
+        "median_lead_min": float(np.median(leads)) if leads else np.nan,
+        "false_alerts_per_week": _rate(group, "false_alerts", 7),
+        "prompts_per_day": _rate(group, "prompts", 1),
+        "non_attack_prompts_per_day": _rate(group, "non_attack_prompts", 1),
+        "tests_missed_share": sum(s["tests_missed"] for s in group) / prompted if prompted else np.nan,
+        "device_failures": sum(s["device_failures"] for s in group),
+        "second_wave_warnings_per_week": _rate(group, "second_wave_warnings", 7),
+        "grade_exact": float(np.mean([a == b for a, b in grades])) if grades else np.nan,
+        "grade_under": float(np.mean([b < a for a, b in grades])) if grades else np.nan,
+        "severe_flagged_severe": float(np.mean([b == 3 for _, b in sev_true])) if sev_true else np.nan,
+        "first_alert_confirmed": sum(s["first_alert_kind"]["confirmed"] for s in group),
+        "first_alert_urgent": sum(s["first_alert_kind"]["urgent"] for s in group),
+    }
 
 
 def summarize(cfg: dict, data: dict[int, UserData], res: dict) -> dict:
-    """Pooled metrics for the full model, HR-only model and 2-of-3 rule."""
-    pred = res["predictions"]
-    step = cfg["targets"]["quiet_subsample_every"]
-    cooldown = cfg["alerts"]["cooldown_min"]
-    thr = {f["user"]: f for f in res["folds"]}
-    rows = []
-    for h in LIKELIHOOD_HEADS:
-        window = int(h.split("_")[1])
-        for name, col, thr_key in [("Full model", f"p_{h}", "thr_full"), ("HR-only model", f"hr_p_{h}", "thr_hr"),
-                                   ("2-of-3 rule", "rule", None)]:
-            mm = minute_metrics(pred[h], pred[col])
-            caught = leads = 0
-            tot = alerts = false = days = 0
-            allergy_tot = allergy_caught = 0
-            lead_list = []
-            for u, d in data.items():
-                pu = pred[pred["user_key"] == u]
-                onsets = d.episodes["onset_t"].to_numpy(dtype=float)
-                if len(pu) == 0:
-                    continue
-                th = RULE_THRESHOLD if thr_key is None else thr[u][thr_key][h]
-                em = event_metrics(pu["t"].to_numpy(float), pu[col].to_numpy(), th, onsets, window, cooldown, step)
-                tot += em["n_episodes"]; caught += em["n_caught"]; alerts += em["n_alerts"]
-                false += em["n_false"]; days += em["days"]; lead_list += em["leads"]
-                flags = d.episodes["allergy_trigger"].to_numpy()
-                allergy_tot += int(flags.sum())
-                allergy_caught += int(np.sum(np.array(em["caught"], dtype=bool) & flags)) if len(flags) else 0
-            rows.append({
-                "window_min": window, "model": name,
-                "auroc": mm["auroc"], "auprc": mm["auprc"], "prevalence": mm["prevalence"],
-                "event_sensitivity": caught / tot if tot else np.nan,
-                "allergy_event_sensitivity": allergy_caught / allergy_tot if allergy_tot else np.nan,
-                "median_lead_min": float(np.median(lead_list)) if lead_list else np.nan,
-                "false_alarms_per_day": false / days if days else np.nan,
-            })
-    budgets = cfg["alerts"].get("false_alarm_budgets", [1, 3])
-    op_points = []
-    for h in LIKELIHOOD_HEADS:
-        window = int(h.split("_")[1])
-        for name, col in [("Full model", f"p_{h}"), ("HR-only model", f"hr_p_{h}"), ("2-of-3 rule", "rule")]:
-            people = []
-            for u, d in data.items():
-                pu = pred[pred["user_key"] == u]
-                if len(pu):
-                    people.append((pu["t"].to_numpy(float), pu[col].to_numpy(),
-                                   d.episodes["onset_t"].to_numpy(dtype=float)))
-            for b in budgets:
-                op = sensitivity_at_budget(people, window, cooldown, step, b)
-                op_points.append({"window_min": window, "model": name, "budget_per_day": b, **op})
-    sev = pred[pred["y_360"] == 1]
-    severity = {h: minute_metrics(sev[h], sev[f"p_{h}"]) for h in SEVERITY_HEADS}
-    per_user = []
-    for u in data:
-        pu = pred[pred["user_key"] == u]
-        mm = minute_metrics(pu["y_60"], pu["p_y_60"])
-        per_user.append(mm["auroc"])
-    return {"likelihood": rows, "operating_points": op_points, "severity": severity, "per_user_auroc_60": per_user,
+    sc = res["scores"]
+    systems = []
+    for key in dict.fromkeys((s["system"], s["limits"], s["answer_rate"]) for s in sc):
+        group = [s for s in sc if (s["system"], s["limits"], s["answer_rate"]) == key]
+        systems.append({"system": key[0], "limits": key[1], "answer_rate": key[2], **_system_row(group)})
+
+    wp = res["watch_preds"]
+    head = cfg["alerts"]["risk_head"]
+    model_level = [{"model": "Watch model", "output": h, **minute_metrics(wp[h], wp[f"p_{h}"])} for h in LIKELIHOOD_HEADS]
+    model_level += [
+        {"model": "HR-only watch model", "output": head, **minute_metrics(wp[head], wp["hr_p"])},
+        {"model": "Continuous biomarkers (v0.1)", "output": head, **minute_metrics(wp[head], wp["cont_p"])},
+        {"model": "2-of-3 rule", "output": head, **minute_metrics(wp[head], wp["rule"])},
+    ]
+    bpd = res["blood_preds"]
+    for h in blood.BLOOD_HEADS:
+        sub = bpd[bpd["y_360"] == 1] if h.startswith("sev_") else bpd
+        model_level.append({"model": "Blood model", "output": h, **minute_metrics(sub[h], sub[f"p_{h}"])})
+    per_user = [minute_metrics(g[head], g[f"p_{head}"])["auroc"] for _, g in wp.groupby("user_key")]
+    kinds = [k for d in data.values() for k in d.profile.get("episode_kind", [])]
+    worn = []
+    for d in data.values():
+        r = d.test
+        for o in d.episodes["onset_t"]:
+            last_hour = r.loc[(r["t"] >= o - 60) & (r["t"] < o), "hr_q"]
+            worn.append(bool(len(last_hour)) and float(last_hour.mean()) >= 0.5)
+    return {"systems": systems, "main_limits": limit_name(cfg["alerts"]["limits"]), "model_level": model_level, "per_user_auroc": per_user,
             "n_users": len(data), "n_episodes": int(sum(len(d.episodes) for d in data.values())),
-            "example_explanation": res["example"]}
+            "late_share": float(np.mean([k == "late" for k in kinds])) if kinds else np.nan,
+            "watch_worn_last_hour_share": float(np.mean(worn)) if worn else np.nan,
+            "thresholds": res["thresholds"], "example_explanation": res["example"]}

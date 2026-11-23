@@ -39,7 +39,8 @@ learning.* Scientific Data 10, 370 (2023). doi:10.1038/s41597-023-02241-9
 | Heart rate, steps, activity type | Real (AAMOS-00 smartwatch, 1-minute) |
 | Attack timing and severity | Real (AAMOS-00 inhaler, peak flow, questionnaires) |
 | Histamine, S1P | Synthetic, shaped from published allergen-challenge studies |
-| Respiratory rate, wheeze score | Synthetic |
+| Breathing rate, SpO2 | Synthetic |
+| Prompt answers, test delays, device failures | Simulated |
 
 No dataset pairs continuous biomarkers with attack labels, which is why the
 biomarker signals are generated (`src/asthma_ew/synthetic.py`). Results on this

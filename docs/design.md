@@ -6,8 +6,9 @@ test **confirms** the attack and **grades** its severity. The goal is
 unchanged: predict time until an attack and how severe it will be.
 
 This replaces the v0.1 design, which assumed an implant reading histamine and
-S1P every minute. The v0.1 code and results in this repo still reflect that
-design; v0.3 (next) rebuilds the pipeline for this one.
+S1P every minute. Since v0.3 the code
+implements this design; how it maps to modules is in
+[architecture.md](architecture.md).
 
 ## Hardware, as the model sees it
 
@@ -120,5 +121,5 @@ Baselines recomputed nightly from good-quality minutes, skipping attacks and
 feedback becomes a label. Guardrails: freeze updates during attacks, cap weight
 changes, drift check. Opt-in federated learning shares model updates only.
 
-Every number above is in [`configs/design_v0.2.yaml`](../configs/design_v0.2.yaml).
+Every number above is in [`configs/default.yaml`](../configs/default.yaml).
 Why each choice was made: [`decisions.md`](decisions.md). Sources: [`sources.md`](sources.md).

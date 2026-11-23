@@ -1,8 +1,8 @@
-"""Run the whole pipeline: build data, train and test, write a report.
+"""Run the whole pipeline: build data, train and test, simulate the app, write a report.
 
 Usage:
     python scripts/run_pipeline.py                      # all people
-    python scripts/run_pipeline.py --users 113 190 217  # quick run on a few people
+    python scripts/run_pipeline.py --users 113 190 343  # quick run on a few people
 """
 
 from __future__ import annotations
@@ -22,51 +22,74 @@ from asthma_ew.config import load_config  # noqa: E402
 from asthma_ew.pipeline import prepare, run_lopo, summarize  # noqa: E402
 
 
-def op_table(points: list[dict]) -> str:
-    if not points:
-        return ""
-    out = "| window_min | model | alarms/day budget | event_sensitivity | false_alarms_per_day | median_lead_min |\n"
-    out += "|---|---|---|---|---|---|\n"
-    for r in points:
-        lead = "-" if pd.isna(r["median_lead_min"]) else f"{r['median_lead_min']:.0f}"
-        out += (f"| {r['window_min']} | {r['model']} | {r['budget_per_day']} | {r['event_sensitivity']:.2f} | "
-                f"{r['false_alarms_per_day']:.2f} | {lead} |\n")
+def _f(v, fmt):
+    return "-" if v is None or (isinstance(v, float) and np.isnan(v)) else format(v, fmt)
+
+
+def _table(rows: list[dict], cols: list[tuple[str, str, str]]) -> str:
+    out = "| " + " | ".join(h for _, h, _ in cols) + " |\n|" + "---|" * len(cols) + "\n"
+    for r in rows:
+        out += "| " + " | ".join(_f(r[k], f) if f else str(r[k]) for k, _, f in cols) + " |\n"
     return out
 
 
-def write_report(summary: dict, path: Path) -> None:
-    lik = pd.DataFrame(summary["likelihood"])
-    fmt = lik.copy()
-    for c in ["auroc", "auprc", "prevalence", "event_sensitivity", "allergy_event_sensitivity"]:
-        fmt[c] = fmt[c].map(lambda v: "-" if pd.isna(v) else f"{v:.2f}")
-    fmt["median_lead_min"] = fmt["median_lead_min"].map(lambda v: "-" if pd.isna(v) else f"{v:.0f}")
-    fmt["false_alarms_per_day"] = fmt["false_alarms_per_day"].map(lambda v: "-" if pd.isna(v) else f"{v:.2f}")
-    cols = ["window_min", "model", "auroc", "auprc", "event_sensitivity", "allergy_event_sensitivity",
-            "median_lead_min", "false_alarms_per_day"]
-    header = "| " + " | ".join(cols) + " |\n|" + "---|" * len(cols) + "\n"
-    table = header + "".join("| " + " | ".join(str(r[c]) for c in cols) + " |\n" for _, r in fmt.iterrows())
-    sev = summary["severity"]
-    au = [a for a in summary["per_user_auroc_60"] if not pd.isna(a)]
-    ex = summary["example_explanation"]
+def write_report(s: dict, cfg: dict, path: Path) -> None:
+    main_a = cfg["adherence"]["answer_rate"]
+    lim = cfg["alerts"]["limits"]
+    systems = s["systems"]
+    strict = s["main_limits"]
+    head = [r for r in systems if r["answer_rate"] == main_a and r["limits"] in (strict, "fixed rule")]
+    loose = [r for r in systems if r["limits"] not in (strict, "fixed rule")]
+    adher = [r for r in systems if r["system"] == "Watch + blood test" and r["limits"] == strict]
+    au = [a for a in s["per_user_auroc"] if not pd.isna(a)]
+    ex = s["example_explanation"]
     lines = [
-        "# Results (leave-one-person-out, semi-synthetic data)\n",
-        f"{summary['n_users']} people, {summary['n_episodes']} attack episodes. Biomarker, RR and wheeze "
-        "signals are synthetic; HR, activity and attack timing are real (AAMOS-00). These numbers test the "
-        "pipeline and the design, not clinical performance.\n",
-        "## Attack likelihood\n", table,
-        "\n## Same models at a fixed false-alarm budget\n",
-        "Each row uses the one shared threshold that catches the most attacks while staying within the "
-        "budget. This traces the trade-off curve; it is not a threshold tuned for deployment.\n\n",
-        op_table(summary.get("operating_points", [])),
-        "\n## Severity (minutes before an attack)\n",
-        f"- At least moderate: AUROC {sev['sev_moderate']['auroc']:.2f}\n",
-        f"- Severe: AUROC {sev['sev_severe']['auroc']:.2f}\n",
-        f"\nPer-person AUROC (60-min window): mean {np.mean(au):.2f}, SD {np.std(au):.2f}, "
+        "# Results v0.3 (leave-one-person-out, semi-synthetic data)\n\n",
+        f"{s['n_users']} people, {s['n_episodes']} attack episodes ({s['late_share']:.0%} simulated as late "
+        "responses). Heart rate, activity and attack timing are real (AAMOS-00); breathing rate, SpO2, histamine "
+        "and S1P are synthetic, and people's responses to prompts are simulated. These numbers test the "
+        "design and the code, not clinical performance.\n\n",
+        f"The watch was worn for at least half of the hour before {s['watch_worn_last_hour_share']:.0%} of attacks "
+        "(real AAMOS-00 wear time); when it is off, nothing can trigger a test.\n\n",
+        f"Thresholds are tuned on separate calibration people for at most {lim['non_attack_prompts_per_day']:g} "
+        f"non-attack test prompt per day and at most {lim['false_attack_alerts_per_week']:g} false attack alert "
+        f"per week, at a {main_a:.0%} answer rate.\n\n",
+        "## Whole system, event by event\n\n",
+        "An attack is caught if an attack alert came in the 6 h before onset. Lead = time from the first alert "
+        "to onset.\n\n",
+        _table(head, [("system", "System", ""), ("caught_6h", "Caught (6 h)", ".2f"),
+                      ("caught_1h", "Caught, alert in last hour", ".2f"), ("lead_ge_15", "Lead >= 15 min", ".2f"),
+                      ("median_lead_min", "Median lead (min)", ".0f"),
+                      ("false_alerts_per_week", "False alerts / week", ".2f"),
+                      ("prompts_per_day", "Test prompts / day", ".2f"),
+                      ("non_attack_prompts_per_day", "Non-attack prompts / day", ".2f")]),
+        "\n## Looser alarm limits (same people, thresholds re-tuned)\n\n",
+        _table(loose, [("system", "System", ""), ("limits", "Limits", ""), ("caught_6h", "Caught (6 h)", ".2f"),
+                       ("lead_ge_15", "Lead >= 15 min", ".2f"), ("median_lead_min", "Median lead (min)", ".0f"),
+                       ("false_alerts_per_week", "False alerts / week", ".2f"),
+                       ("prompts_per_day", "Test prompts / day", ".2f")]),
+        "\n## Answer rate (watch + blood test)\n\n",
+        _table(adher, [("answer_rate", "Answer rate", ".0%"), ("caught_6h", "Caught (6 h)", ".2f"),
+                       ("lead_ge_15", "Lead >= 15 min", ".2f"), ("false_alerts_per_week", "False alerts / week", ".2f"),
+                       ("tests_missed_share", "Prompts missed", ".2f"), ("device_failures", "Device failures", "d"),
+                       ("first_alert_confirmed", "Caught by blood test", "d"),
+                       ("first_alert_urgent", "Caught by urgent tier", "d")]),
+        "\n## Severity at the first alert (watch + blood test)\n\n",
+        _table(adher, [("answer_rate", "Answer rate", ".0%"), ("grade_exact", "Grade exactly right", ".2f"),
+                       ("grade_under", "Graded too low", ".2f"),
+                       ("severe_flagged_severe", "Severe attacks graded severe", ".2f"),
+                       ("second_wave_warnings_per_week", "Second-wave warnings / week", ".2f")]),
+        "\n## Model level\n\n",
+        "AUROC ranks risk scores (0.5 = chance). Watch outputs are scored on every 5-min check; blood outputs on "
+        "simulated tests (severity only before attacks).\n\n",
+        _table(s["model_level"], [("model", "Model", ""), ("output", "Output", ""), ("auroc", "AUROC", ".2f"),
+                                  ("auprc", "AUPRC", ".3f"), ("prevalence", "Positive share", ".3f")]),
+        f"\nPer-person AUROC of the watch model (1 h): mean {np.mean(au):.2f}, SD {np.std(au):.2f}, "
         f"range {np.min(au):.2f}-{np.max(au):.2f}\n",
     ]
     if ex:
-        lines += ["\n## Example \"Why now?\" explanation\n",
-                  f"{ex['minutes_before_onset']:.0f} min before an attack, P(attack within 60 min) = {ex['p_y_60']:.2f}. Reasons:\n"]
+        lines += ["\n## Example \"Why now?\" explanation (watch model)\n\n",
+                  f"{ex['minutes_before_onset']:.0f} min before an attack, risk within 1 h = {ex['p']:.2f}. Reasons:\n"]
         lines += [f"- {r}\n" for r in ex["reasons"]]
     path.write_text("".join(lines), encoding="utf-8")
 
@@ -83,17 +106,19 @@ def main() -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
 
     t0 = time.time()
-    print("Building data (labels, synthetic signals, baselines, features)...")
+    print("Building data (labels, synthetic signals, baselines, features, calm tests)...")
     data = prepare(cfg, str(root / cfg["data"]["raw_dir"]), users=args.users)
-    print(f"Leave-one-person-out training on {len(data)} people...")
+    print(f"Leave-one-person-out training and app simulation on {len(data)} people...")
     res = run_lopo(cfg, data)
     summary = summarize(cfg, data, res)
 
-    res["predictions"].to_csv(out_dir / "predictions.csv.gz", index=False)
+    pd.DataFrame(res["scores"]).drop(columns=["leads", "grades", "first_alert_kind"]).to_csv(
+        out_dir / "person_scores.csv", index=False)
+    res["watch_preds"].to_csv(out_dir / "watch_predictions.csv.gz", index=False)
     pd.concat([d.episodes for d in data.values()]).to_csv(out_dir / "episodes.csv", index=False)
     with open(out_dir / "metrics.json", "w", encoding="utf-8") as f:
         json.dump(summary, f, indent=2, default=float)
-    write_report(summary, out_dir / "report.md")
+    write_report(summary, cfg, out_dir / "report.md")
     print((out_dir / "report.md").read_text(encoding="utf-8"))
     print(f"Done in {time.time() - t0:.0f} s. Outputs in {out_dir}/")
 
