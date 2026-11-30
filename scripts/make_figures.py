@@ -40,9 +40,10 @@ def fig_prompts_vs_caught(runs: dict[str, dict], path: Path) -> None:
     """Left: caught vs prompts/day (blood-test systems). Right: caught vs false alerts (all systems)."""
     fig, (a1, a2) = plt.subplots(1, 2, figsize=(13, 5.4))
     lines = [  # (run, system, color, linestyle, marker, label)
-        ("with overnight", "Watch + blood test", BLUE, "-", "o", "Watch + blood test, with overnight signal"),
-        ("no overnight", "Watch + blood test", BLUE, "--", "s", "Watch + blood test, no overnight signal"),
+        ("with overnight", "Watch + blood test", BLUE, "-", "o", "LightGBM watch + blood test, with overnight signal"),
+        ("no overnight", "Watch + blood test", BLUE, "--", "s", "LightGBM watch + blood test, no overnight signal"),
         ("with overnight", "HR-only watch + blood test", GRAY, "-", "D", "HR-only watch + blood test"),
+        ("with overnight", "GRU watch + blood test", GREEN, "-", "P", "GRU (neural network) watch + blood test"),
         ("with overnight", "Watch only (no blood test)", ORANGE, "-", "^", "Watch only, no blood test"),
         ("with overnight", "Continuous biomarkers (v0.1 design)", "#555555", ":", "v", "Continuous implant (v0.1)"),
     ]
@@ -64,9 +65,9 @@ def fig_prompts_vs_caught(runs: dict[str, dict], path: Path) -> None:
                 label=label)
     a1.set_xlabel("Test prompts per day (average)")
     a1.set_ylabel("Attacks caught (alert in 6 h before onset), %")
-    a1.set_title("Catch rate rises up to ~3 prompts/day, then levels off", fontsize=12)
-    a1.legend(frameon=False, fontsize=9, loc="upper left")
-    a1.set_ylim(0, None)
+    a1.set_title("Catch rate rises up to ~3 prompts/day; the GRU catches more", fontsize=12)
+    a1.legend(frameon=False, fontsize=9, loc="lower right")
+    a1.set_ylim(0, 45)
     a2.set_xlabel("False attack alerts per day")
     a2.set_ylabel("Attacks caught, %")
     a2.set_title("Same results against false alarms (all designs)", fontsize=12)

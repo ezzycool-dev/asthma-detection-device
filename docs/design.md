@@ -92,8 +92,9 @@ rate of change (15 min, 24 h), threshold crossed, last-hour variability,
 quality score. Overnight: last night's sleep HR and RR vs your previous 14
 nights and the 3-night HR trend, updated each morning. SpO2: latest value + time since reading. Blood: result vs calm
 baseline, test taken?, time since test, exercise flag. Profile: responder type,
-allergen, medications. One LightGBM model per output; a shallow GRU is the
-planned upgrade.
+allergen, medications. One LightGBM model per output. A shallow GRU (`gru.py`) that
+reads the last 4 h of watch signals is trained and compared with the trees
+under the same testing (v0.4).
 
 ### Training data
 

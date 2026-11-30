@@ -181,6 +181,17 @@ model:
   colsample_bytree: 0.8
 
 # --------------------------------------------------------------------- app --
+gru:                                 # neural-network watch model, compared with LightGBM (gru.py)
+  enabled: true                      # needs torch (pip install -e ".[gru]"); skipped if torch is missing
+  window_steps: 48                   # 48 x 5 min = the last 4 h of watch signals
+  hidden: 32                         # one GRU layer, 32 units (small data -> small network)
+  epochs: 6
+  batch_size: 512
+  learning_rate: 0.001
+  dropout: 0.2
+  quiet_keep: 0.25                   # share of quiet checks (> 6 h from an attack) kept for training
+  seed: 7                            # training seed (results also checked with a second seed)
+
 alerts:
   risk_head: y_60                    # watch output that sets the tier
   rising_fraction: 0.5               # rising tier starts at half the high threshold

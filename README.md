@@ -109,7 +109,7 @@ src/asthma_ew/
   evaluate.py    ranking metrics
   alerts.py      opt-in EMS countdown logic
   explain.py     "why now?" explanations
-  gru.py         two-branch GRU (roadmap, not trained yet)
+  gru.py         GRU watch model (neural network), compared with LightGBM
   pipeline.py    leave-one-person-out testing of the whole system
 scripts/run_pipeline.py
 tests/           unit tests, including a no-look-ahead check

@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.4.0 (2026-11-30): GRU neural-network watch model
+
+- `gru.py`: a shallow GRU (one layer, 32 units) reads the last 4 h of watch
+  signals at 5-min steps (HR/RR z-scores, rates and variability weighted by
+  quality, SpO2, activity, sleep) plus last night's summary and profile, and
+  predicts attack risk in 15 min / 1 h / 6 h. Trained only on worn minutes.
+- Compared with the LightGBM watch model under the same leave-one-person-out
+  testing and app simulation ("GRU watch + blood test" in the report).
+- Results (one training seed): GRU system caught 37% of attacks at ~3
+  prompts/day vs 24% for LightGBM, and 13% vs 9% at the team's limits;
+  1-h AUROC 0.71 vs 0.70. Not yet checked across training seeds.
+- `gru:` section in configs/default.yaml; figure 1 shows the GRU; tests added.
+
 ## v0.3.1 (2026-11-23): overnight signal, prompt limits, watch-off fix
 
 - Overnight signal (Huffaker 2018): nightly sleep HR (median, 25th

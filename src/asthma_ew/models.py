@@ -12,8 +12,8 @@ Class imbalance: attack minutes are rare, so each classifier weights the
 positive class by (negatives / positives). Extra medical caution is applied
 later through alert thresholds, not here.
 
-A two-branch GRU (see gru.py) is the planned next model; it must beat these
-trees to be used.
+A shallow GRU (see gru.py) is trained and compared under the same testing; it
+must beat these trees to be used.
 """
 
 from __future__ import annotations

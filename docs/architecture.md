@@ -69,7 +69,6 @@ blood model's grade and the SpO2 grade (< 95% moderate, < 92% severe).
 
 ## Roadmap
 
-- Train the two-branch GRU in `gru.py` and compare with the trees
 - Replace synthetic biomarkers with bench data from the sensor subteam
 - Learn from one-tap feedback and normal tests (personalized retraining)
 - On-device inference and a federated training prototype

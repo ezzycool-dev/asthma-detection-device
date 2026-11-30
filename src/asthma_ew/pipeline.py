@@ -33,6 +33,7 @@ from .app import Timeline, score, simulate
 from .data import load_tables, load_watch, minute_grid
 from .evaluate import minute_metrics
 from .explain import why_now
+from .gru import WatchGRU, torch as _torch
 from .models import LIKELIHOOD_HEADS, TreeModel
 from .rules import RULE_THRESHOLD, two_of_three_score
 
@@ -197,6 +198,8 @@ def run_lopo(cfg: dict, data: dict[int, UserData], log=print) -> dict:
         m_watch = TreeModel(cfg, cols["watch"], heads=LIKELIHOOD_HEADS).fit(train_worn)
         m_hr = TreeModel(cfg, cols["hr"], heads=[head]).fit(train_worn)
         m_cont = TreeModel(cfg, cols["continuous"], heads=[head]).fit(train)  # implant works without the watch
+        use_gru = cfg.get("gru", {}).get("enabled", False) and _torch is not None
+        m_gru = WatchGRU(cfg).fit([data[v].test for v in fit]) if use_gru else None
         del train
         b_cols = blood.blood_columns(data[fit[0]].events["main"], cols["watch"])
         m_blood = {k: TreeModel(cfg, b_cols, heads=blood.BLOOD_HEADS).fit(
@@ -206,7 +209,8 @@ def run_lopo(cfg: dict, data: dict[int, UserData], log=print) -> dict:
             r = data[v].test
             return {"watch": m_watch.predict(r), "hr": m_hr.predict(r)[f"p_{head}"].to_numpy(),
                     "cont": m_cont.predict(r)[f"p_{head}"].to_numpy(),
-                    "rule": two_of_three_score(r, cfg["features"]["watch_signals"])}
+                    "rule": two_of_three_score(r, cfg["features"]["watch_signals"]),
+                    "gru": m_gru.predict(r)[f"p_{head}"].to_numpy() if m_gru else None}
 
         pc = {v: preds(v) for v in calib + [u]}
         bp = {v: blood_predictions(m_blood["main"], data[v], cfg, main_a, None) for v in calib + [u]}
@@ -221,6 +225,8 @@ def run_lopo(cfg: dict, data: dict[int, UserData], log=print) -> dict:
             "Watch + blood test, 1 ng/mL histamine limit": (watch_p, bp_lod, "system"),
             "HR-only watch + blood test": (lambda v: pc[v]["hr"], bp, "system"),
             "Watch only (no blood test)": (watch_p, None, "watch_only"),
+            **({"GRU watch + blood test": (lambda v: pc[v]["gru"], bp, "system"),
+                "GRU watch only (no blood test)": (lambda v: pc[v]["gru"], None, "watch_only")} if m_gru else {}),
             "Continuous biomarkers (v0.1 design)": (lambda v: pc[v]["cont"], None, "watch_only"),
         }
         fold_thr = {"user": int(u)}
@@ -252,6 +258,8 @@ def run_lopo(cfg: dict, data: dict[int, UserData], log=print) -> dict:
         wp = r[["user_key", "t", *LIKELIHOOD_HEADS]].copy().join(pc[u]["watch"])
         wp["hr_p"], wp["cont_p"], wp["rule"] = pc[u]["hr"], pc[u]["cont"], pc[u]["rule"]
         wp["worn"] = worn(r)
+        if m_gru:
+            wp["gru_p"] = pc[u]["gru"]
         watch_preds.append(wp)
         ev = data[u].events["main"]
         blood_preds.append(ev[["user_key", "t", *blood.BLOOD_HEADS, "y_360"]].copy().join(m_blood["main"].predict(ev)))
@@ -314,11 +322,15 @@ def summarize(cfg: dict, data: dict[int, UserData], res: dict) -> dict:
         {"model": "Continuous biomarkers (v0.1)", "output": head, **minute_metrics(wp[head], wp["cont_p"])},
         {"model": "2-of-3 rule", "output": head, **minute_metrics(wp[head], wp["rule"])},
     ]
+    if "gru_p" in wp:
+        model_level.append({"model": "GRU watch model", "output": head, **minute_metrics(wp[head], wp["gru_p"])})
     bpd = res["blood_preds"]
     for h in blood.BLOOD_HEADS:
         sub = bpd[bpd["y_360"] == 1] if h.startswith("sev_") else bpd
         model_level.append({"model": "Blood model", "output": h, **minute_metrics(sub[h], sub[f"p_{h}"])})
     per_user = [minute_metrics(g[head], g[f"p_{head}"])["auroc"] for _, g in wp.groupby("user_key")]
+    per_user_gru = ([minute_metrics(g[head], g["gru_p"])["auroc"] for _, g in wp.groupby("user_key")]
+                    if "gru_p" in wp else [])
     kinds = [k for d in data.values() for k in d.profile.get("episode_kind", [])]
     worn = []
     for d in data.values():
@@ -326,7 +338,7 @@ def summarize(cfg: dict, data: dict[int, UserData], res: dict) -> dict:
         for o in d.episodes["onset_t"]:
             last_hour = r.loc[(r["t"] >= o - 60) & (r["t"] < o), "hr_q"]
             worn.append(bool(len(last_hour)) and float(last_hour.mean()) >= 0.5)
-    return {"systems": systems, "main_limits": limit_name(cfg["alerts"]["limits"]), "model_level": model_level, "per_user_auroc": per_user,
+    return {"systems": systems, "main_limits": limit_name(cfg["alerts"]["limits"]), "model_level": model_level, "per_user_auroc": per_user, "per_user_auroc_gru": per_user_gru,
             "n_users": len(data), "n_episodes": int(sum(len(d.episodes) for d in data.values())),
             "late_share": float(np.mean([k == "late" for k in kinds])) if kinds else np.nan,
             "watch_worn_last_hour_share": float(np.mean(worn)) if worn else np.nan,

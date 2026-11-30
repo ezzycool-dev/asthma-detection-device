@@ -40,7 +40,7 @@ code uses until someone changes them (each is a config value).
 | Decision | Choice | Why |
 | --- | --- | --- |
 | Outputs | Risk 15 min / 1 h / 6 h; moderate+; severe; second wave | Unchanged goal: time until attack and severity |
-| Model | LightGBM per output; shallow GRU later | Small tabular data, explainable |
+| Model | LightGBM per output; shallow GRU compared (v0.4) | Small tabular data, explainable; GRU kept only if it clearly beats the trees |
 | Training data | AAMOS-00 + synthetic biomarker/RR/SpO2 curves, sampled only at simulated tests | No dataset pairs biomarkers with attacks |
 | Adherence | 60-80% of prompts answered; stress test at 40% | One-off self-tests ~88% done; routine finger pricks 20-88% |
 | Sensor timing | Result 10 min after prompt-to-start delay (**default**) | abbieSense reports ~5-10 min |

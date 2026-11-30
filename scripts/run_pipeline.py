@@ -46,7 +46,7 @@ def write_report(s: dict, cfg: dict, path: Path) -> None:
     au = [a for a in s["per_user_auroc"] if not pd.isna(a)]
     ex = s["example_explanation"]
     lines = [
-        "# Results v0.3 (leave-one-person-out, semi-synthetic data)\n\n",
+        "# Results v0.4 (leave-one-person-out, semi-synthetic data)\n\n",
         f"{s['n_users']} people, {s['n_episodes']} attack episodes ({s['late_share']:.0%} simulated as late "
         "responses). Heart rate, activity and attack timing are real (AAMOS-00); breathing rate, SpO2, histamine "
         "and S1P are synthetic, and people's responses to prompts are simulated. These numbers test the "
@@ -92,6 +92,10 @@ def write_report(s: dict, cfg: dict, path: Path) -> None:
         f"\nPer-person AUROC of the watch model (1 h): mean {np.mean(au):.2f}, SD {np.std(au):.2f}, "
         f"range {np.min(au):.2f}-{np.max(au):.2f}\n",
     ]
+    ag = [a for a in s.get("per_user_auroc_gru", []) if not pd.isna(a)]
+    if ag:
+        lines.append(f"Per-person AUROC of the GRU watch model (1 h): mean {np.mean(ag):.2f}, SD {np.std(ag):.2f}, "
+                     f"range {np.min(ag):.2f}-{np.max(ag):.2f}\n")
     if ex:
         lines += ["\n## Example \"Why now?\" explanation (watch model)\n\n",
                   f"{ex['minutes_before_onset']:.0f} min before an attack, risk within 1 h = {ex['p']:.2f}. Reasons:\n"]
