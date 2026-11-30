@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "asthma-ew"
-version = "0.4.1"
+version = "0.4.2"
 description = "Early warning of allergy-induced asthma attacks from a wearable and a prompted finger-prick blood test (histamine, S1P)"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -16,6 +16,9 @@ dependencies = [
     "lightgbm>=4.0",
     "pyyaml>=6.0",
 ]
+
+[project.urls]
+Repository = "https://github.com/ezzycool-dev/asthma-detection-device"
 
 [project.optional-dependencies]
 dev = ["pytest>=7"]

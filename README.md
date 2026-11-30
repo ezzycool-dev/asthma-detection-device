@@ -26,16 +26,29 @@ flowchart LR
     A -- severe, opt-in --> E[Caregiver / EMS<br/>countdown]
 ```
 
-> **Status (v0.3.1).** The code now implements the wearable + prompted
-> blood test design: a watch model, a blood-test model, and a simulator that
-> plays out the app (prompts, missed tests, device failures, calm tests, night
-> mode) so the whole system is scored the way a user would experience it. The
-> logic is in [`docs/design.md`](docs/design.md), the code map in
-> [`docs/architecture.md`](docs/architecture.md), every decision in
-> [`docs/decisions.md`](docs/decisions.md), sources in
-> [`docs/sources.md`](docs/sources.md).
+## Highlights
 
-## Results (v0.3.1)
+- **End-to-end ML system, not just a model:** labels from real patient data,
+  synthetic signal generation, personal baselines, causal feature engineering,
+  two LightGBM models, a PyTorch GRU, and a simulator that plays out the app
+  (prompts, missed tests, device failures, night mode) so the whole system is
+  scored the way a user would experience it.
+- **Honest evaluation:** leave-one-person-out testing on 20 people and 121
+  attacks, thresholds tuned on separate people, event-level metrics (attacks
+  caught, warning time, false alerts) instead of accuracy on 1%-positive data.
+- **Model comparison:** gradient-boosted trees vs a recurrent neural network,
+  checked across three training seeds and under real wear-time gaps.
+- **Built to be trusted:** "why now?" explanations for every alert, opt-in
+  data sharing, no prompts from missing data, 33 tests including a
+  no-look-ahead check, CI on every push.
+
+**Stack:** Python, pandas, NumPy, LightGBM, PyTorch, scikit-learn, pytest,
+GitHub Actions. Design notes: [`docs/design.md`](docs/design.md), code map:
+[`docs/architecture.md`](docs/architecture.md), decisions:
+[`docs/decisions.md`](docs/decisions.md), sources:
+[`docs/sources.md`](docs/sources.md).
+
+## Results (v0.4.1)
 
 Leave-one-person-out on 20 people and 121 attack episodes: models and
 thresholds never see the person they are tested on.
@@ -48,30 +61,33 @@ thresholds never see the person they are tested on.
 
 ![Attacks caught vs prompts per day](docs/figures/fig1_prompts_vs_caught.png)
 
-**Attacks caught (alert in the 6 h before onset), watch + blood test:**
+**Attacks caught (alert in the 6 h before onset), watch + blood test, 70% of prompts answered:**
 
-| Prompt limit (non-attack prompts/day) | Prompts/day (all) | With overnight signal | Without |
+| Watch model | Team limit (1 prompt/day, 1 false alert/week) | ~3 prompts/day | 1-h AUROC |
 | --- | --- | --- | --- |
-| Team limit: 1/day, 1 false alert/week | ~0.9 | 9% | 2% |
-| 3/day, up to 1 false alert/day | ~2.9 | **24%** | 16% |
-| 4/day | ~3.8 | 25% | 19% |
-| 5/day | ~4.9 | 23% | 19% |
+| LightGBM (main) | 9% | **24%** | 0.70 |
+| GRU, 3 training seeds | 11-18% | 31-37% | 0.71-0.74 |
+| LightGBM, no overnight signal | 2% | 16% | 0.64 |
+| Watch only, no blood test (LightGBM) | 0% | 18% | - |
+| Continuous implant (v0.1 design) | 12% | 71% (at ~1.6 false alerts/day) | 0.79 |
 
 What this shows:
 
-- **The overnight signal helps at every setting** (+4 to +8 points) and lifts
-  the watch model from AUROC 0.64 to 0.70.
-- **More prompts help up to about 3 a day, then level off.** Past that, the
-  limit is the watch being off (it was worn in the hour before only 64% of
-  attacks) and the false-alert limit on the blood-test confirm step.
-- **The blood test adds value:** at similar false alerts, watch only catches
-  18%.
-- **The watch must be on.** Prompts are never sent from a no-data state; an
-  earlier run that allowed it overstated results.
+- **More prompts help up to about 3 a day, then level off** (4/day: 25%,
+  5/day: 23%). Past that, the limit is the watch being off: it was worn in
+  the hour before only 64% of attacks, and prompts are never sent from a
+  no-data state.
+- **The blood test adds value:** at similar false alerts, the watch alone
+  catches 18% vs 24%.
+- **The overnight signal helps at every setting** (+4 to +8 points); its size
+  is an assumption, so results are shown with and without it.
+- **The GRU catches more attacks in simulation but needs steady wear.** When
+  the watch was off for more than a quarter of the previous 4 h, its AUROC fell
+  to 0.62 while LightGBM held 0.74; it was also less consistent per person
+  (0.62 +/- 0.15 vs 0.65 +/- 0.13). **LightGBM stays the main watch model**;
+  the GRU is a candidate to re-test on real data.
 - **Severity is not learnable yet from the blood values** (AUROC about 0.5);
   SpO2 grades severe attacks at the moment of an alert.
-- The continuous implant (v0.1 design) still catches far more (71% at about
-  1.6 false alerts/day), which is the price of a prompted test.
 
 ![One attack, step by step](docs/figures/fig2_attack_timeline.png)
 
@@ -81,12 +97,13 @@ Full tables: [`docs/results.md`](docs/results.md). Figures:
 ## Run it
 
 ```bash
-pip install -e ".[dev]"
-pytest                                  # 30 tests, no data needed
+pip install -e ".[dev]"                  # add ",gru" for the PyTorch GRU
+pytest                                  # 33 tests, no data needed
 # Put the AAMOS-00 CSVs in data/raw/aamos00/ (see data/README.md), then:
 python scripts/run_pipeline.py --users 113 190 343 473 514 808   # quick run, a few minutes
-python scripts/run_pipeline.py                                   # all 20 people, about 20 minutes
+python scripts/run_pipeline.py                                   # all 20 people, about 30 minutes
 python scripts/run_pipeline.py --set synthetic.nocturnal.enabled=false --set data.out_dir=outputs_no_night
+python scripts/gru_seeds.py --seed 11 --out outputs/gru_seed11.json   # re-train only the GRU with another seed
 python scripts/make_figures.py                                   # figures from the runs above
 ```
 
@@ -103,7 +120,7 @@ src/asthma_ew/
   baseline.py    personal baselines: rest / night / active (past 14 days only)
   features.py    causal watch features
   dataset.py     targets and sampling
-  models.py      LightGBM heads
+  models.py      LightGBM models (watch and blood)
   blood.py       calm tests, calm baseline, blood-test model
   app.py         the app simulated step by step, event-level scoring
   evaluate.py    ranking metrics
@@ -111,7 +128,7 @@ src/asthma_ew/
   explain.py     "why now?" explanations
   gru.py         GRU watch model (neural network), compared with LightGBM
   pipeline.py    leave-one-person-out testing of the whole system
-scripts/run_pipeline.py
+scripts/        run_pipeline.py, gru_seeds.py, make_figures.py
 tests/           unit tests, including a no-look-ahead check
 physiology/matlab/   the team's airway airflow model (Weibel Gens 0-16)
 docs/            design, decisions, sources, architecture, data and limitations, privacy, results
@@ -128,10 +145,10 @@ emergency calls are **opt-in**, each explained before it turns on. See
 
 | Name | Role |
 | --- | --- |
-| Ezinne Akabueze | ML and software: this pipeline |
-| Anna |Pugh Matrix |
-| Ryan | Biomarker Decisions - S1P|
-| Adeline | Biomarker Decisions - Histamine |
+| Ezinne Akabueze | ML and software: this pipeline, models, app simulator, app design |
+| Anna | Pugh matrix |
+| Ryan | Biomarker decisions: S1P |
+| Adeline | Biomarker decisions: histamine |
 | Bolu | CAD |
 | Kevin | Team member |
 | Emi | Writing |
@@ -141,6 +158,7 @@ emergency calls are **opt-in**, each explained before it turns on. See
 - Tsang KCH et al. Home monitoring with connected mobile devices for asthma attack prediction with machine learning. *Scientific Data* 10, 370 (2023). (AAMOS-00 dataset)
 - Reddel HK et al. An official ATS/ERS statement: asthma control and exacerbations. *AJRCCM* 180, 59-99 (2009).
 - Ke G et al. LightGBM: a highly efficient gradient boosting decision tree. *NeurIPS* (2017).
+- Cho K et al. Learning phrase representations using RNN encoder-decoder for statistical machine translation. *EMNLP* (2014). (GRU)
 - McMahan B et al. Communication-efficient learning of deep networks from decentralized data. *AISTATS* (2017).
 
 ## License

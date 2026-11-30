@@ -16,6 +16,8 @@ Systems compared (same people, same attacks):
                                 and with a 1 ng/mL histamine detection limit)
   HR-only watch + blood test    watch model given heart rate only
   Watch only (no blood test)    alert straight from the watch model
+  GRU watch + blood test        the GRU (gru.py) in place of the LightGBM watch model
+                                (also GRU watch only)
   2-of-3 rule (HR, RR)          the team's original rule, alerting directly
   Continuous biomarkers (v0.1)  the old implant design: histamine and S1P
                                 every minute, alerting directly

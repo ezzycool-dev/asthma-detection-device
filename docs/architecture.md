@@ -1,6 +1,6 @@
 # Architecture
 
-How the v0.2 design ([design.md](design.md)) maps onto the code (v0.3).
+How the v0.2 design ([design.md](design.md)) maps onto the code (v0.4).
 The decisions behind each choice are in [decisions.md](decisions.md).
 
 ## Device, as the code sees it
@@ -62,6 +62,7 @@ blood model's grade and the SpO2 grade (< 95% moderate, < 92% severe).
 
 | System | What it shows |
 | --- | --- |
+| GRU watch + blood test | A recurrent neural network (`gru.py`) in place of the LightGBM watch model |
 | HR-only watch + blood test | What breathing rate and SpO2 add to the trigger |
 | Watch only (no blood test) | What the blood test adds |
 | 2-of-3 rule (HR, RR) | The team's original rule |

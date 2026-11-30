@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.4.2 (2026-11-30): documentation refresh
+
+- README: highlights, stack, v0.4.1 results (LightGBM vs GRU), updated run
+  commands and repository layout, GRU reference.
+- docs/results.md: v0.4 tables, GRU across seeds, wear-gap comparison
+  (the run without the overnight signal is kept at the end).
+- docs/data_and_limitations.md: GRU limitations; architecture and pipeline
+  docstrings list the GRU systems.
+
 ## v0.4.1 (2026-11-30): GRU checked across seeds, GRU explanations
 
 - `scripts/gru_seeds.py`: retrains only the GRU with another training seed on

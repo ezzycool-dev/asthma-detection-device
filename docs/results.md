@@ -1,4 +1,4 @@
-# Results v0.3 (leave-one-person-out, semi-synthetic data)
+# Results v0.4 (leave-one-person-out, semi-synthetic data)
 
 20 people, 121 attack episodes (28% simulated as late responses). Heart rate, activity and attack timing are real (AAMOS-00); breathing rate, SpO2, histamine and S1P are synthetic, and people's responses to prompts are simulated. These numbers test the design and the code, not clinical performance.
 
@@ -18,6 +18,8 @@ An attack is caught if an attack alert came in the 6 h before onset. Lead = time
 | Watch + blood test, 1 ng/mL histamine limit | 0.07 | 0.02 | 0.07 | 120 | 0.81 | 0.86 | 0.81 |
 | HR-only watch + blood test | 0.05 | 0.03 | 0.03 | 32 | 0.95 | 0.95 | 0.93 |
 | Watch only (no blood test) | 0.00 | 0.00 | 0.00 | - | 0.03 | 0.00 | 0.00 |
+| GRU watch + blood test | 0.13 | 0.06 | 0.12 | 167 | 0.91 | 0.76 | 0.69 |
+| GRU watch only (no blood test) | 0.08 | 0.03 | 0.07 | 130 | 0.45 | 0.00 | 0.00 |
 | Continuous biomarkers (v0.1 design) | 0.12 | 0.12 | 0.07 | 15 | 0.08 | 0.00 | 0.00 |
 | 2-of-3 rule (HR, RR) | 0.65 | 0.05 | 0.63 | 290 | 46.70 | 0.00 | 0.00 |
 
@@ -30,14 +32,20 @@ Prompt limits count prompts not followed by an attack; the table shows all promp
 | Watch + blood test | 3 prompt/day, 7 false alert/week | 0.24 | 0.21 | 150 | 6.74 | 2.94 |
 | HR-only watch + blood test | 3 prompt/day, 7 false alert/week | 0.21 | 0.20 | 122 | 6.23 | 2.87 |
 | Watch only (no blood test) | 3 prompt/day, 7 false alert/week | 0.18 | 0.17 | 270 | 5.46 | 0.00 |
+| GRU watch + blood test | 3 prompt/day, 7 false alert/week | 0.37 | 0.34 | 242 | 6.08 | 2.84 |
+| GRU watch only (no blood test) | 3 prompt/day, 7 false alert/week | 0.26 | 0.22 | 198 | 6.23 | 0.00 |
 | Continuous biomarkers (v0.1 design) | 3 prompt/day, 7 false alert/week | 0.71 | 0.57 | 20 | 11.01 | 0.00 |
 | Watch + blood test | 4 prompt/day, 7 false alert/week | 0.25 | 0.21 | 106 | 6.42 | 3.80 |
 | HR-only watch + blood test | 4 prompt/day, 7 false alert/week | 0.21 | 0.17 | 72 | 6.75 | 3.87 |
 | Watch only (no blood test) | 4 prompt/day, 7 false alert/week | 0.18 | 0.17 | 270 | 5.46 | 0.00 |
+| GRU watch + blood test | 4 prompt/day, 7 false alert/week | 0.37 | 0.34 | 207 | 6.19 | 3.68 |
+| GRU watch only (no blood test) | 4 prompt/day, 7 false alert/week | 0.26 | 0.22 | 198 | 6.23 | 0.00 |
 | Continuous biomarkers (v0.1 design) | 4 prompt/day, 7 false alert/week | 0.71 | 0.57 | 20 | 11.01 | 0.00 |
 | Watch + blood test | 5 prompt/day, 7 false alert/week | 0.23 | 0.18 | 132 | 6.73 | 4.85 |
 | HR-only watch + blood test | 5 prompt/day, 7 false alert/week | 0.20 | 0.19 | 125 | 7.47 | 4.69 |
 | Watch only (no blood test) | 5 prompt/day, 7 false alert/week | 0.18 | 0.17 | 270 | 5.46 | 0.00 |
+| GRU watch + blood test | 5 prompt/day, 7 false alert/week | 0.30 | 0.26 | 208 | 6.16 | 4.49 |
+| GRU watch only (no blood test) | 5 prompt/day, 7 false alert/week | 0.26 | 0.22 | 198 | 6.23 | 0.00 |
 | Continuous biomarkers (v0.1 design) | 5 prompt/day, 7 false alert/week | 0.71 | 0.57 | 20 | 11.01 | 0.00 |
 
 ## Answer rate (watch + blood test)
@@ -70,12 +78,14 @@ AUROC ranks risk scores (0.5 = chance). Watch outputs are scored on every 5-min 
 | HR-only watch model | y_60 | 0.62 | 0.008 | 0.004 |
 | Continuous biomarkers (v0.1) | y_60 | 0.79 | 0.114 | 0.004 |
 | 2-of-3 rule | y_60 | 0.55 | 0.006 | 0.004 |
+| GRU watch model | y_60 | 0.71 | 0.026 | 0.004 |
 | Blood model | y_60 | 0.73 | 0.226 | 0.068 |
 | Blood model | sev_moderate | 0.53 | 0.716 | 0.702 |
 | Blood model | sev_severe | 0.50 | 0.113 | 0.107 |
 | Blood model | wave | 0.58 | 0.535 | 0.474 |
 
 Per-person AUROC of the watch model (1 h): mean 0.65, SD 0.13, range 0.35-0.81
+Per-person AUROC of the GRU watch model (1 h): mean 0.62, SD 0.15, range 0.30-0.82
 
 ## Example "Why now?" explanation (watch model)
 
@@ -83,6 +93,27 @@ Per-person AUROC of the watch model (1 h): mean 0.65, SD 0.13, range 0.35-0.81
 - night age h
 - night hr z
 - night rr z
+
+## GRU across training seeds (v0.4.1)
+
+The GRU watch model was re-trained with two more seeds on the same folds (`scripts/gru_seeds.py`); the blood model and threshold tuning are unchanged.
+
+| Seed | Caught, team limit | Caught, ~3 prompts/day | False alerts/week (~3/day) | 1-h AUROC |
+|---|---|---|---|---|
+| 7 | 0.13 | 0.37 | 6.08 | 0.71 |
+| 11 | 0.11 | 0.37 | 5.93 | 0.73 |
+| 23 | 0.18 | 0.31 | 6.46 | 0.74 |
+| LightGBM (for reference) | 0.09 | 0.24 | 6.74 | 0.70 |
+
+**Wear gaps.** Scored on 5-min checks while the watch is on, split by how much of the previous 4 h it was worn (seed 7):
+
+| Recent wear | LightGBM AUROC | GRU AUROC |
+|---|---|---|
+| >= 90% of the last 4 h | 0.69 | 0.72 |
+| < 75% of the last 4 h | **0.74** | **0.62** |
+
+Only 50 attack-window checks fall in the gappy group, so that split is indicative. Per-person AUROC (1 h): LightGBM 0.65 +/- 0.13, GRU 0.62 +/- 0.15.
+
 
 ---
 
