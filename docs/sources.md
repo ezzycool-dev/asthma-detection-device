@@ -6,11 +6,11 @@ marked **low quality** are context only and are not cited in reports.
 ## Histamine timing and sample type
 
 - Bhat KN et al. Plasma histamine changes during provoked bronchospasm in asthmatic patients. *J Allergy Clin Immunol* 1976;58:647-56. Plasma histamine rose within 5 min of inhaled allergen (1.4 to 3.5 ng/mL), 1.9 by 30 min; no rise with methacholine.
-- Busse WW, Swenson CA. *J Allergy Clin Immunol* 1989;84:658-66. Plasma histamine 73 to 1071 pg/mL, peak ~5 min after allergen, baseline by 30 min.
+- Busse WW, Swenson CA. The relationship between plasma histamine concentrations and bronchial obstruction to antigen challenge in allergic rhinitis. *J Allergy Clin Immunol* 1989;84:658-66. Plasma histamine 73 to 1071 pg/mL, peak ~5 min after allergen, baseline by 30 min.
 - Heavey DJ et al. Histamine released locally after intradermal antigen challenge in man. *Br J Clin Pharmacol* 1984;18:915-9. Local peak 2-15 min.
 - Ohtsuka T et al. *Ann Allergy* 1993;71:139-46. After food challenge, histamine raised at 2 and 4 h, tryptase at 4 h.
-- Miliani H et al. Twenty-four-hour rhythmic variations of histamine in human female blood. *Biol Rhythm Res* 2000;31:136-45. 24 h rhythm; whole blood ~1000x plasma.
-- Bugalho de Almeida AA et al. *Klin Wochenschr* 1982;60:673-80. >=80% of whole-blood histamine in basophils.
+- Miliani A et al. Twenty-four-hour rhythmic variations of histamine in human female blood. *Biol Rhythm Res* 2000;31:136-45. 24 h rhythm (acrophase ~01:20 in women); whole-blood histamine ~0.15 ug/mL, several hundred times plasma.
+- Bugalho de Almeida AA, Zimmermann I, Ulmer WT. Histamingehalt des arteriellen und venösen Vollblutes, Plasmas und der basophilen Granulozyten bei Patienten mit chronisch obstruktiver Bronchitis und gesunden Versuchspersonen. *Klin Wochenschr* 1982;60:673-80. >=80% of whole-blood histamine in basophils.
 - Christ P et al. The circadian clock drives mast cell functions in allergic reactions. *Front Immunol* 2018;9:1526. Histamine and tryptase peak at night.
 - Wagner A et al. *Adv Dermatol Allergol* 2019;36:538-43. Lower DAO, higher blood histamine in allergic patients.
 - Lamkin Clinic, Whole blood histamine reference page. **Low quality** (functional medicine clinic).
