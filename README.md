@@ -128,7 +128,7 @@ emergency calls are **opt-in**, each explained before it turns on. See
 
 | Name | Role |
 | --- | --- |
-| Ezinne Akabueze | ML and software: this pipeline; airway model Gens 0-4 |
+| Ezinne Akabueze | ML and software: this pipeline |
 | Anna |Pugh Matrix |
 | Ryan | Biomarker Decisions - S1P|
 | Adeline | Biomarker Decisions - Histamine |
