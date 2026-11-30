@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.4.1 (2026-11-30): GRU checked across seeds, GRU explanations
+
+- `scripts/gru_seeds.py`: retrains only the GRU with another training seed on
+  the same folds. Across seeds 7, 11 and 23 the GRU + blood test caught
+  31-37% of attacks at ~3 prompts/day (LightGBM 24%) and 11-18% at the
+  team's limits (LightGBM 9%); 1-h AUROC 0.71-0.74 (LightGBM 0.70).
+- When the watch had gaps in the last 4 h (<75% worn), 1-h AUROC fell to
+  0.62 for the GRU vs 0.74 for LightGBM (0.72 vs 0.69 with steady wear);
+  per-person AUROC 0.62 +/- 0.15 (GRU) vs 0.65 +/- 0.13 (LightGBM).
+- `WatchGRU.explain()`: "why now?" reasons for the GRU by occlusion (blank
+  each signal group, measure the drop in risk); test added.
+- LightGBM stays the main watch model (robust to wear gaps, exact
+  explanations, more consistent across people); the GRU is the candidate.
+
 ## v0.4.0 (2026-11-30): GRU neural-network watch model
 
 - `gru.py`: a shallow GRU (one layer, 32 units) reads the last 4 h of watch

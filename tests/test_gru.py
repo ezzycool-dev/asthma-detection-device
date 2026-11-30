@@ -42,3 +42,11 @@ def test_fit_and_predict_shapes():
     p = m.predict(_frame())
     assert list(p.columns) == ["p_y_15", "p_y_60", "p_y_360"]
     assert len(p) == 400 and p.to_numpy().min() >= 0 and p.to_numpy().max() <= 1
+
+
+def test_explain_returns_named_reasons():
+    cfg = {"seed": 0, "targets": {"near_attack_min": 360}, "gru": {"epochs": 1, "window_steps": 12}}
+    m = WatchGRU(cfg).fit([_frame(), _frame(onset=900)])
+    reasons = m.explain(_frame(), [100, 200])
+    assert len(reasons) == 2
+    assert all(isinstance(name, str) and drop > 0 for r in reasons for name, drop in r)

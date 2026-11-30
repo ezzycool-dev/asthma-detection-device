@@ -21,6 +21,10 @@ watch is worn (as for the tree model). Quiet checks far from an attack are
 thinned to speed up training; every check in the 6 h before an attack is
 kept. Positive examples are weighted by (negatives / positives) per output.
 
+Explanations: `explain()` gives the same kind of "why now?" reasons as the
+tree model by occlusion: each signal group is blanked out over the window
+and the drop in predicted risk shows how much that group pushed the risk up.
+
 Adopted only if it beats the tree watch model under the same
 leave-one-person-out testing (docs/decisions.md).
 
@@ -69,6 +73,15 @@ def _sequence_matrix(df: pd.DataFrame) -> np.ndarray:
 
 
 N_SEQ = len(SEQ_Z) + len(SEQ_OTHER) + 4 + 1   # + SpO2 age, steps, worn, quality, present
+
+# signal groups for explanations: (label, sequence channel indexes, static column indexes)
+GROUPS = [
+    ("heart rate", [0, 2, 4], []),
+    ("breathing rate", [1, 3, 5], []),
+    ("blood oxygen (SpO2)", [6, 10], []),
+    ("activity and sleep", [7, 8, 9, 11], []),
+    ("last night's sleep heart rate and breathing", [], [0, 1, 2, 3]),
+]
 
 
 def _person_arrays(df: pd.DataFrame, window: int) -> tuple[np.ndarray, np.ndarray]:
@@ -168,3 +181,29 @@ class WatchGRU:
                 out.append(torch.sigmoid(self.net(X, S[i:i + 4096])).numpy())
         p = np.concatenate(out) if out else np.zeros((0, len(self.heads)), dtype=np.float32)
         return pd.DataFrame(p, columns=[f"p_{h}" for h in self.heads])
+
+    def explain(self, df: pd.DataFrame, rows: list[int], head: str = "y_60", top: int = 3) -> list[list[tuple[str, float]]]:
+        """For each requested row, the signal groups that raised the predicted risk most
+        (risk with everything minus risk with that group blanked), largest first."""
+        df = df.reset_index(drop=True)
+        grid, pos = _person_arrays(df, self.window)
+        k = self.heads.index(head)
+        X = torch.from_numpy(self._windows(grid, pos[rows]))
+        S = torch.from_numpy(self._static(df.loc[rows]))
+        self.net.eval()
+        out = []
+        with torch.no_grad():
+            base = torch.sigmoid(self.net(X, S))[:, k]
+            drops = []
+            for _, seq_idx, stat_idx in GROUPS:
+                Xo, So = X.clone(), S.clone()
+                if seq_idx:
+                    Xo[:, :, seq_idx] = 0.0
+                if stat_idx:
+                    So[:, stat_idx] = 0.0
+                drops.append((base - torch.sigmoid(self.net(Xo, So))[:, k]).numpy())
+        for i in range(len(rows)):
+            ranked = sorted(((GROUPS[g][0], float(drops[g][i])) for g in range(len(GROUPS))), key=lambda x: -x[1])
+            out.append([r for r in ranked[:top] if r[1] > 0])
+        return out
+
