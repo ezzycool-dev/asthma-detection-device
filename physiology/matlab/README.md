@@ -8,8 +8,8 @@ that narrowing changes resistance, breathing effort and exhaled gas.
 
 | File | What it is | Author |
 | --- | --- | --- |
-| `airway_model.m` | Merged airway model, Gens 0-16, one file. Solves one periodic breath with tidal volume fixed at 500 mL; pleural pressure is calculated. | Gens 0-4: Jana Robert-Oragbon. Gens 5-16: Anna |
-| `upper_airway_gens0_4.m` | Standalone upper-airway model (trachea to Gen 4): Womersley/Pedley resistance, coupled airway-lung flow, dead-space washout | Jana Robert-Oragbon |
+| `airway_model.m` | Merged airway model, Gens 0-16, one file. Solves one periodic breath with tidal volume fixed at 500 mL; pleural pressure is calculated. | Gens 0-4: Ezinne Akabueze. Gens 5-16: Anna |
+| `upper_airway_gens0_4.m` | Standalone upper-airway model (trachea to Gen 4): Womersley/Pedley resistance, coupled airway-lung flow, dead-space washout | Ezinne Akabueze |
 | `INTERFACES.md` | How the subteams' models connect (units, inputs, outputs) | Team |
 | `CHANGELOG_ANNA.md` | How the Gens 5-16 code was merged, line by line | Team |
 
