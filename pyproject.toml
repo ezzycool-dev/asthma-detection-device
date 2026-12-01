@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "asthma-ew"
-version = "0.4.2"
+version = "0.5.0"
 description = "Early warning of allergy-induced asthma attacks from a wearable and a prompted finger-prick blood test (histamine, S1P)"
 readme = "README.md"
 requires-python = ">=3.10"

@@ -11,16 +11,15 @@ For each test person:
        confirm threshold    -> lowest one with <= 1 false attack alert per week
   4. Simulate the app on the test person and score it event by event.
 
-Systems compared (same people, same attacks):
-  Watch + blood test            the v0.2 design (also at 60/80/40% answer rates
-                                and with a 1 ng/mL histamine detection limit)
-  HR-only watch + blood test    watch model given heart rate only
-  Watch only (no blood test)    alert straight from the watch model
-  GRU watch + blood test        the GRU (gru.py) in place of the LightGBM watch model
-                                (also GRU watch only)
-  2-of-3 rule (HR, RR)          the team's original rule, alerting directly
-  Continuous biomarkers (v0.1)  the old implant design: histamine and S1P
-                                every minute, alerting directly
+Systems compared (same people, same attacks). v0.5 follows the team report's
+flow: watch risk -> peak-flow (PEF) check -> blood test only in the yellow zone.
+  Watch + PEF + blood test                the v0.5 design (also at 60/80/40% answer rates)
+  GRU watch + PEF + blood test            the GRU (gru.py) in place of LightGBM
+  Team rule + PEF + blood test            the report's fixed z-score rule as the trigger
+  Watch + PEF (no blood test)             what the blood test adds
+  Watch + blood test (v0.4 flow, no PEF)  what the PEF gate costs or saves
+  Watch only / GRU watch only / Team rule alone   alerting straight from the trigger
+  2-of-3 rule (HR, RR)                    the team's original rule, alerting directly
 """
 
 from __future__ import annotations
@@ -52,6 +51,24 @@ class UserData:
     profile: dict = field(default_factory=dict)
 
 
+RELIEVERS = ("VENTOLIN", "Salamol", "Salbutamol Teva")   # salbutamol inhalers in the AAMOS log
+
+
+def reliever_pause(tables: dict, uid: int, t: np.ndarray, cfg: dict) -> np.ndarray:
+    """1 in the 30 min after a reliever puff. The log only gives the hour, so the
+    pause covers that whole hour plus 30 min."""
+    inh = tables.get("inhaler")
+    out = np.zeros(len(t), dtype="int8")
+    if inh is None or inh.empty:
+        return out
+    u = inh[(inh["user_key"] == uid) & inh["name"].isin(RELIEVERS)]
+    starts = np.unique(u["date"].astype(int).to_numpy() * 1440 + u["hour"].astype(int).to_numpy() * 60)
+    span = 60 + cfg["peak_flow"]["reliever_pause_min"]
+    for s0 in starts:
+        out[(t >= s0) & (t < s0 + span)] = 1
+    return out
+
+
 def answer_rates(cfg: dict) -> list[float]:
     a = cfg["adherence"]
     return [a["answer_rate"], *a["scenarios"]]
@@ -75,6 +92,7 @@ def prepare(cfg: dict, raw_dir: str, users: list[int] | None = None, log=print) 
         grid = minute_grid(watch[watch["user_key"] == uid])
         eps = episodes[(episodes["user_key"] == uid) & (episodes["onset_t"].between(grid["t"].min(), grid["t"].max()))]
         grid, prof = synthetic.generate(grid, eps, cfg, rng)
+        grid["puff_pause"] = reliever_pause(tables, uid, grid["t"].to_numpy(), cfg)
         bases = [("state", baseline.compute(grid, eps, f["watch_signals"], cfg, key="state")),
                  ("is_night", baseline.compute(grid, eps, ["spo2", *f["continuous_signals"]], cfg, key="is_night"))]
         prof_feats = features.profile_features(patients.loc[uid]) if uid in patients.index else {}
@@ -84,6 +102,7 @@ def prepare(cfg: dict, raw_dir: str, users: list[int] | None = None, log=print) 
             "t0": int(grid["t"].iloc[0]),
             "hist_true": grid["hist_true"].to_numpy(), "s1p_true": grid["s1p_true"].to_numpy(),
             "spo2_true": grid["spo2_true"].to_numpy(), "asleep": grid["asleep"].to_numpy(),
+            "pef_true": grid["pef_true"].to_numpy(),
             "exercise_recent": feats["app_exercise_recent"].to_numpy(),
         }
         d = UserData(uid, dataset.sample(rows, cfg, True), dataset.sample(rows, cfg, False), eps, hidden, profile=prof)
@@ -128,6 +147,8 @@ def timeline(d: UserData, p: np.ndarray, blood_p: dict | None, needs_watch: bool
         t=r["t"].to_numpy(dtype=float), p=p, asleep=r["ctx_asleep"].to_numpy(),
         spo2_value=r["spo2_value"].to_numpy(dtype=float), spo2_age=r["spo2_age"].fillna(np.inf).to_numpy(dtype=float),
         spo2_base=r["app_spo2_base"].to_numpy(dtype=float), spo2_true=d.hidden["spo2_true"][idx],
+        spo2_prev=((r["spo2_value"] - r["spo2_change"]).to_numpy(dtype=float) if "spo2_change" in r else None),
+        pef=d.hidden["pef_true"][idx] if "pef_true" in d.hidden else None,
         blood=blood_p or {},
     )
 
@@ -148,13 +169,26 @@ def limit_name(lim: dict) -> str:
     return f"{lim['non_attack_prompts_per_day']:g} prompt/day, {lim['false_attack_alerts_per_week']:g} false alert/week"
 
 
-def tune(calib: list[tuple[Timeline, UserData]], cfg: dict, mode: str, lim: dict) -> tuple[float, float]:
-    """Pick (high-risk threshold, confirm threshold) on calibration people for alarm limits `lim`."""
+def tune(calib: list[tuple[Timeline, UserData]], cfg: dict, mode: str, lim: dict,
+         fixed_high: float | None = None) -> tuple[float, float]:
+    """Pick (high-risk threshold, confirm threshold) on calibration people for alarm limits `lim`.
+    `fixed_high`: a fixed rule (the team rule) - only the blood confirm threshold is tuned."""
     answer = cfg["adherence"]["answer_rate"]
     all_p = np.concatenate([tl.p for tl, _ in calib])
 
     def run(th):
         return [run_person(tl, d, cfg, th, answer, mode, 1) for tl, d in calib]
+
+    if fixed_high is not None:
+        if mode in ("watch_only", "pef_only"):
+            return fixed_high, np.inf
+        rise = fixed_high * cfg["alerts"]["rising_fraction"]
+        pc = np.concatenate([tl.blood["p_y_60"][tl.p >= rise] for tl, _ in calib])
+        cands = np.unique(np.quantile(pc, np.linspace(0.0, 0.999, 30))) if len(pc) else np.array([0.5])
+        for c in cands:
+            if _rate(run((fixed_high, c)), "false_alerts", 7) <= lim["false_attack_alerts_per_week"]:
+                return fixed_high, float(c)
+        return fixed_high, float(cands[-1]) + 1e-9
 
     if mode == "watch_only":
         for q in np.unique(np.quantile(all_p, np.linspace(0.8, 0.99999, 40))):
@@ -167,6 +201,8 @@ def tune(calib: list[tuple[Timeline, UserData]], cfg: dict, mode: str, lim: dict
         if _rate(run((q, 0.5)), "non_attack_prompts", 1) <= lim["non_attack_prompts_per_day"]:
             high = float(q)
             break
+    if mode == "pef_only":
+        return high, np.inf
     rise = high * cfg["alerts"]["rising_fraction"]
     pc = np.concatenate([tl.blood["p_y_60"][tl.p >= rise] for tl, _ in calib])
     cands = np.unique(np.quantile(pc, np.linspace(0.0, 0.999, 30))) if len(pc) else np.array([0.5])
@@ -221,31 +257,36 @@ def run_lopo(cfg: dict, data: dict[int, UserData], log=print) -> dict:
         def watch_p(v):
             return pc[v]["watch"][f"p_{head}"].to_numpy()
 
-        needs = {"Continuous biomarkers (v0.1 design)": False}
-        systems = {
-            "Watch + blood test": (watch_p, bp, "system"),
-            "Watch + blood test, 1 ng/mL histamine limit": (watch_p, bp_lod, "system"),
-            "HR-only watch + blood test": (lambda v: pc[v]["hr"], bp, "system"),
-            "Watch only (no blood test)": (watch_p, None, "watch_only"),
-            **({"GRU watch + blood test": (lambda v: pc[v]["gru"], bp, "system"),
-                "GRU watch only (no blood test)": (lambda v: pc[v]["gru"], None, "watch_only")} if m_gru else {}),
-            "Continuous biomarkers (v0.1 design)": (lambda v: pc[v]["cont"], None, "watch_only"),
+        def team(v):
+            return data[v].test["app_team_rule"].to_numpy(dtype=float)
+
+        MAIN = "Watch + PEF + blood test"
+        systems = {   # name: (risk score, blood outputs, app mode, fixed high threshold or None)
+            MAIN: (watch_p, bp, "system", None),
+            **({"GRU watch + PEF + blood test": (lambda v: pc[v]["gru"], bp, "system", None)} if m_gru else {}),
+            "Team rule + PEF + blood test": (team, bp, "system", 0.5),
+            "Watch + PEF (no blood test)": (watch_p, bp, "pef_only", None),
+            "Watch + blood test (v0.4 flow, no PEF)": (watch_p, bp, "blood_only", None),
+            "Watch only (no PEF, no blood test)": (watch_p, None, "watch_only", None),
+            **({"GRU watch only (no PEF, no blood test)": (lambda v: pc[v]["gru"], None, "watch_only", None)}
+               if m_gru else {}),
+            "Team rule alone (no PEF, no blood test)": (team, None, "watch_only", 0.5),
         }
+        looser_ok = {MAIN, "GRU watch + PEF + blood test", "Watch + PEF (no blood test)"}
         fold_thr = {"user": int(u)}
         main_lim = cfg["alerts"]["limits"]
         for lim in [main_lim, *cfg["alerts"].get("looser_limits", [])]:
             lname = limit_name(lim)
-            for name, (pf, bmap, mode) in systems.items():
-                if lim is not main_lim and "limit" in name:
+            for name, (pf, bmap, mode, fixed) in systems.items():
+                if lim is not main_lim and name not in looser_ok:
                     continue
-                nw = needs.get(name, True)
-                cal = [(timeline(data[v], pf(v), bmap[v] if bmap else None, nw), data[v]) for v in calib]
-                thr = tune(cal, cfg, mode, lim)
+                cal = [(timeline(data[v], pf(v), bmap[v] if bmap else None), data[v]) for v in calib]
+                thr = tune(cal, cfg, mode, lim, fixed)
                 fold_thr[f"{name} | {lname}"] = thr
-                tl = timeline(data[u], pf(u), bmap[u] if bmap else None, nw)
+                tl = timeline(data[u], pf(u), bmap[u] if bmap else None)
                 scores.append({"system": name, "limits": lname, "answer_rate": main_a, "user": int(u),
                                **run_person(tl, data[u], cfg, thr, main_a, mode, 2)})
-                if name == "Watch + blood test" and lim is main_lim:
+                if name == MAIN and lim is main_lim:
                     for a in cfg["adherence"]["scenarios"]:
                         tla = timeline(data[u], pf(u), blood_predictions(m_blood["main"], data[u], cfg, a, None))
                         scores.append({"system": name, "limits": lname, "answer_rate": a, "user": int(u),
@@ -260,6 +301,7 @@ def run_lopo(cfg: dict, data: dict[int, UserData], log=print) -> dict:
         wp = r[["user_key", "t", *LIKELIHOOD_HEADS]].copy().join(pc[u]["watch"])
         wp["hr_p"], wp["cont_p"], wp["rule"] = pc[u]["hr"], pc[u]["cont"], pc[u]["rule"]
         wp["worn"] = worn(r)
+        wp["team_rule"] = r["app_team_rule"].to_numpy()
         if m_gru:
             wp["gru_p"] = pc[u]["gru"]
         watch_preds.append(wp)
@@ -271,7 +313,7 @@ def run_lopo(cfg: dict, data: dict[int, UserData], log=print) -> dict:
             contrib = m_watch.contributions(r.loc[[j]], head).iloc[0]
             example = {"user": int(u), "minutes_before_onset": float(r.loc[j, "time_to_onset"]),
                        "p": float(wp.loc[j, f"p_{head}"]), "reasons": why_now(contrib, r.loc[j])}
-        main = [s for s in scores if s["user"] == u and s["system"] == "Watch + blood test"
+        main = [s for s in scores if s["user"] == u and s["system"] == MAIN
                 and s["answer_rate"] == main_a and s["limits"] == limit_name(main_lim)][0]
         log(f"  fold {i}/{len(users)} (test user {u}): {main['caught_6h']}/{main['n_attacks']} attacks caught, "
             f"{main['false_alerts']} false alerts, {main['prompts']} prompts in {main['days']:.0f} days")
@@ -305,6 +347,10 @@ def _system_row(group: list[dict]) -> dict:
         "severe_flagged_severe": float(np.mean([b == 3 for _, b in sev_true])) if sev_true else np.nan,
         "first_alert_confirmed": sum(s["first_alert_kind"]["confirmed"] for s in group),
         "first_alert_urgent": sum(s["first_alert_kind"]["urgent"] for s in group),
+        "first_alert_pef": sum(s["first_alert_kind"].get("pef", 0) for s in group),
+        "first_alert_spo2": sum(s["first_alert_kind"].get("spo2", 0) for s in group),
+        "blood_tests_per_year": _rate(group, "blood_tests", 365),
+        "pef_checks_per_day": _rate(group, "pef_checks", 1),
     }
 
 
@@ -323,6 +369,7 @@ def summarize(cfg: dict, data: dict[int, UserData], res: dict) -> dict:
         {"model": "HR-only watch model", "output": head, **minute_metrics(wp[head], wp["hr_p"])},
         {"model": "Continuous biomarkers (v0.1)", "output": head, **minute_metrics(wp[head], wp["cont_p"])},
         {"model": "2-of-3 rule", "output": head, **minute_metrics(wp[head], wp["rule"])},
+        {"model": "Team fixed rule", "output": head, **minute_metrics(wp[head], wp["team_rule"])},
     ]
     if "gru_p" in wp:
         model_level.append({"model": "GRU watch model", "output": head, **minute_metrics(wp[head], wp["gru_p"])})

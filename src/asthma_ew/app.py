@@ -1,34 +1,42 @@
 """Step 7: the app, simulated minute by minute (in 5-minute checks).
 
-This plays out the v0.2 app logic on a person's timeline so the whole system
-(watch model -> prompt -> person -> blood test -> blood model -> alert) can be
-scored the way a user would experience it.
+This plays out the app logic on a person's timeline so the whole system
+(watch model -> prompt -> peak flow -> blood test -> blood model -> alert) can
+be scored the way a user would experience it.
 
 Every 5 minutes the app looks at the watch model's 1-hour risk:
 
   low     keep watching
   rising  (awake) take an on-demand SpO2 reading; a drop makes it high
-  high    (awake) prompt a blood test, unless in a quiet period after a
-          normal test, in the 30-min cooldown after an alert, or a prompt
-          went out in the last 15 min
+  high    (awake) prompt a check, unless in a quiet period after a normal
+          check, in the 30-min cooldown after an alert, or a prompt went out
+          in the last 15 min
 
+SpO2 escalation (v0.5, any time): two readings in a row at or below 92%
+(plus the skin-tone margin, if set) -> urgent alert at once.
 Urgent tier (any time): risk high on 2 checks in a row AND a recent SpO2
-drop, or (asleep) risk high with no recent SpO2 -> alert at once, never
-waiting for a test. Asleep and not urgent: no prompt; ask for a morning
-check-in test when the user wakes.
+drop, or (asleep) risk high with no recent SpO2 -> alert at once. Asleep and
+not urgent: no prompt; ask for a morning check-in when the user wakes.
 
-A prompt plays out like this:
-  not answered        missed test (adherence); the app may prompt again
-  started, no values  device failure; re-prompt once, logged
-  2 values            result 10 min after the start; the blood model decides
-      confirm   -> attack alert with severity (blood model + SpO2), 30 min
-                   cooldown, second test 45-60 min later (second wave)
-      normal    -> one retest if the watch risk is very high (a clash),
-                   otherwise a 2-hour quiet period
-  The second test (45-60 min after an alert) can raise a second-wave warning.
+A prompt plays out like this (v0.5, mode="system"):
+  not answered            missed (adherence); the app may prompt again
+  peak-flow check (2 min), zone vs personal best:
+    red    (<50%)         urgent alert at once, grade 3
+    green  (>=80%)        no blood test; one recheck if the watch risk is very
+                          high (a clash), otherwise a 2-hour quiet period
+    yellow (50-79%)       blood test (Tasso+ draw, card + home reader):
+      started, no values  device failure; re-prompt once, logged
+      histamine at 20 min, S1P at 45 min; the blood model decides at 45 min
+        confirm -> alert, grade = worst of blood model, yellow zone, SpO2;
+                   30 min cooldown, second test 45-60 min later (second wave)
+        normal  -> recheck peak flow 30 min later; still yellow or red -> alert
+Severity is the worst of the PEF zone, SpO2 at or below 92%, and the blood
+model's severity outputs.
 
-mode="watch_only" skips the blood test: the alert fires when the risk is high
-(used for the watch-only, 2-of-3 rule and v0.1 continuous comparators).
+Other modes (comparators):
+  "pef_only"     peak flow but no blood test (yellow -> alert, grade 2)
+  "blood_only"   the v0.4 flow: blood test after every answered prompt
+  "watch_only"   no check: the alert fires when the risk is high
 """
 
 from __future__ import annotations
@@ -48,6 +56,8 @@ class Timeline:
     spo2_age: np.ndarray          # minutes since it
     spo2_base: np.ndarray         # your SpO2 normal
     spo2_true: np.ndarray         # hidden; read by on-demand readings
+    spo2_prev: np.ndarray = None  # the background reading before the latest one
+    pef: np.ndarray = None        # hidden peak flow (share of personal best); read by PEF checks
     blood: dict = field(default_factory=dict)   # p_y_60, p_sev_moderate, p_sev_severe, p_wave per row
 
 
@@ -56,6 +66,8 @@ class Result:
     prompts: list = field(default_factory=list)   # dicts: t, kind, outcome
     alerts: list = field(default_factory=list)    # dicts: t, kind, grade
     waves: list = field(default_factory=list)     # second-wave warning times
+    blood_tests: list = field(default_factory=list)   # times a blood test was taken (values returned)
+    pef_checks: list = field(default_factory=list)    # times a peak-flow check was done
 
 
 def _grade(p_mod: float, p_sev: float, spo2: float, cfg: dict) -> int:
@@ -84,7 +96,10 @@ def simulate(tl: Timeline, cfg: dict, thr_high: float, thr_confirm: float, answe
     thr_rise = thr_high * al["rising_fraction"]
     hi_arr = p >= thr_high
     wake = np.flatnonzero((tl.asleep[1:] == 0) & (tl.asleep[:-1] == 1)) + 1
-    steps = np.union1d(np.flatnonzero(p >= thr_rise), wake)
+    cut = w.get("spo2_escalate_pct", -np.inf) + w.get("spo2_skin_tone_margin", 0)
+    prev = tl.spo2_prev if tl.spo2_prev is not None else np.full(n, np.nan)
+    low2 = (tl.spo2_value <= cut) & (prev <= cut) & (tl.spo2_age <= w["spo2_recent_max_age_min"])
+    steps = np.union1d(np.union1d(np.flatnonzero(p >= thr_rise), wake), np.flatnonzero(low2))
     B = tl.blood
 
     busy = quiet = cool = last_prompt = last_od = -np.inf
@@ -102,44 +117,95 @@ def simulate(tl: Timeline, cfg: dict, thr_high: float, thr_confirm: float, answe
         j = int(np.searchsorted(t, time, side="left"))
         return j if j < n and t[j] - time <= 5 else None   # None: attack under way (no row)
 
+    pf = cfg.get("peak_flow", {})
+    use_pef = mode in ("system", "pef_only") and tl.pef is not None and bool(pf)
+
+    def zone_at(j):
+        v = 100 * tl.pef[j] * (1 + rng.normal(0, pf["read_cv"]))
+        return "green" if v >= pf["green_pct"] else "red" if v < pf["red_pct"] else "yellow"
+
+    def late(t_prompt, kind, at):
+        nonlocal cool
+        res.prompts.append({"t": t_prompt, "kind": kind, "outcome": "late"})
+        res.alerts.append({"t": at, "kind": "late", "grade": 0})
+        cool = at + cooldown
+        return at
+
+    def alert(at, kind, g):
+        nonlocal cool
+        res.alerts.append({"t": at, "kind": kind, "grade": g})
+        cool = at + cooldown
+
     def take_test(t_prompt, kind, i_watch, allow_retest=True):
         """One prompt; returns the time the app is free again."""
-        nonlocal quiet, cool
+        nonlocal quiet
         if rng.random() >= answer_rate:
             res.prompts.append({"t": t_prompt, "kind": kind, "outcome": "missed"})
             return t_prompt
         start = t_prompt + rng.uniform(*bt["start_delay_min"])
-        outcome = "ok"
+        zone = None
+        if use_pef and kind != "second":
+            j = row_at(start)
+            done = start + pf["check_min"]
+            if j is None:
+                return late(t_prompt, kind, done)
+            res.pef_checks.append(start)
+            zone = zone_at(j)
+            if zone == "red":
+                res.prompts.append({"t": t_prompt, "kind": kind, "outcome": "red"})
+                alert(done, "pef", 3)
+                return done
+            if zone == "green":
+                res.prompts.append({"t": t_prompt, "kind": kind, "outcome": "green"})
+                if allow_retest and pr["retest_on_watch_clash"] and p[i_watch] >= thr_high * pr["clash_fraction"]:
+                    return take_test(done + pf["recheck_after_min"], "retest", i_watch, allow_retest=False)
+                quiet = done + pr["quiet_after_normal_min"]
+                return done
+            if mode == "pef_only":
+                res.prompts.append({"t": t_prompt, "kind": kind, "outcome": "yellow"})
+                alert(done, "pef", 2)
+                return done
+            start = done                      # yellow: blood test straight after the PEF check
+        # ---- blood test
         if rng.random() < bt["failure_rate"]:
             res.prompts.append({"t": t_prompt, "kind": kind, "outcome": "device_failure"})
             if bt["reprompt_after_failure"] < 1:
                 return start
             start += rng.uniform(*bt["start_delay_min"])
-            kind, outcome = "reprompt", "ok"
+            kind = "reprompt"
             if rng.random() < bt["failure_rate"]:
                 res.prompts.append({"t": start, "kind": kind, "outcome": "device_failure"})
                 return start
         result_t = start + bt["result_delay_min"]
         j = row_at(start)
         if j is None:  # test taken once the attack had already started
-            res.prompts.append({"t": t_prompt, "kind": kind, "outcome": "late"})
-            res.alerts.append({"t": result_t, "kind": "late", "grade": 0})
-            cool = result_t + cooldown
-            return result_t
+            return late(t_prompt, kind, result_t)
+        res.blood_tests.append(start)
         if kind == "second":    # the 45-60 min check after an alert: second-wave warning?
-            res.prompts.append({"t": t_prompt, "kind": kind, "outcome": outcome})
+            res.prompts.append({"t": t_prompt, "kind": kind, "outcome": "ok"})
             if B["p_wave"][j] >= al["wave_threshold"]:
                 res.waves.append(result_t)
             return result_t
         if B["p_y_60"][j] >= thr_confirm:
             res.prompts.append({"t": t_prompt, "kind": kind, "outcome": "high"})
             g = _grade(B["p_sev_moderate"][j], B["p_sev_severe"][j], spo2_recent(j, result_t), cfg)
-            res.alerts.append({"t": result_t, "kind": "confirmed", "grade": g})
-            cool = result_t + cooldown
+            if zone == "yellow":
+                g = max(g, 2)
+            alert(result_t, "confirmed", g)
             second = result_t + rng.uniform(*pr["second_test_after_high_min"])
             return take_test(second, "second", j, allow_retest=False)
         res.prompts.append({"t": t_prompt, "kind": kind, "outcome": "normal"})
-        if allow_retest and pr["retest_on_watch_clash"] and p[i_watch] >= thr_high * pr["clash_fraction"]:
+        if zone == "yellow":                  # blood normal but PEF low: recheck PEF
+            again = result_t + pf["recheck_after_min"]
+            j2 = row_at(again)
+            if j2 is None:
+                return late(t_prompt, "recheck", again)
+            res.pef_checks.append(again)
+            z2 = zone_at(j2)
+            if z2 != "green":
+                alert(again + pf["check_min"], "pef", 3 if z2 == "red" else 2)
+                return again + pf["check_min"]
+        elif allow_retest and pr["retest_on_watch_clash"] and p[i_watch] >= thr_high * pr["clash_fraction"]:
             return take_test(result_t, "retest", i_watch, allow_retest=False)
         quiet = result_t + pr["quiet_after_normal_min"]
         return result_t
@@ -158,10 +224,12 @@ def simulate(tl: Timeline, cfg: dict, thr_high: float, thr_confirm: float, answe
         drop = (not np.isnan(s_now)) and (s_now < sv["spo2_moderate_pct"]
                                           or tl.spo2_base[i] - s_now >= sv["spo2_drop_points"])
         urgent = persisted and (drop or (asleep and np.isnan(s_now)))
+        if low2[i] and now >= cool:          # SpO2 at or below 92% twice in a row
+            alert(now, "spo2", 3)
+            continue
         if urgent and now >= cool:
             g = 3 if (not np.isnan(s_now) and s_now < sv["spo2_severe_pct"]) else 2
-            res.alerts.append({"t": now, "kind": "urgent", "grade": g})
-            cool = now + cooldown
+            alert(now, "urgent", g)
             continue
         if asleep:
             if persisted:
@@ -188,7 +256,7 @@ def score(res: Result, t: np.ndarray, onsets: np.ndarray, severity: np.ndarray, 
     a_k = [a["kind"] for a in res.alerts if a["kind"] != "late"]
     caught6 = caught1 = lead15 = 0
     leads, grades = [], []
-    kinds = {"confirmed": 0, "urgent": 0, "watch": 0}
+    kinds = {"confirmed": 0, "urgent": 0, "watch": 0, "pef": 0, "spo2": 0}
     for o, s in zip(onsets, severity):
         m = (a_t >= o - 360) & (a_t < o) if len(a_t) else np.zeros(0, bool)
         if m.any():
@@ -211,6 +279,7 @@ def score(res: Result, t: np.ndarray, onsets: np.ndarray, severity: np.ndarray, 
         "n_alerts": len(a_t), "false_alerts": int(false), "days": days,
         "prompts": int(len(p_t)), "non_attack_prompts": int(non_attack),
         "tests_missed": outcomes.count("missed"), "device_failures": outcomes.count("device_failure"),
-        "tests_taken": sum(o in ("high", "normal", "ok", "late") for o in outcomes),
+        "tests_taken": sum(o in ("high", "normal", "ok", "late", "green", "yellow", "red") for o in outcomes),
+        "blood_tests": len(res.blood_tests), "pef_checks": len(res.pef_checks),
         "second_wave_warnings": len(res.waves),
     }

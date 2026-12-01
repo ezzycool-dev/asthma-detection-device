@@ -1,12 +1,15 @@
 """Step 6b: the blood test - calm tests, calm baseline and the blood model.
 
-The finger-prick device returns 2 final values per test (histamine, S1P);
+The blood test (v0.5: Tasso+ upper-arm draw, card + home reader) returns 2 final values per test (histamine, S1P);
 averaging, blank subtraction and reliability checks happen inside the device,
 so here a test result is just the true plasma value at the moment the test is
 started, plus the device's remaining measurement noise.
 
 Calm baseline
-  Once a day at a fixed time (10:00) the user is asked for a calm test. The
+  v0.5: the daily calm test is OFF by default (calm_test.per_day: 0), because
+  the team limits blood tests to the ones a yellow peak-flow zone calls for
+  (~12 a year). The baseline is then the population value. With per_day: 1
+  it works as in v0.4: once a day at a fixed time (10:00) the user is asked for a calm test. The
   blood baseline is the median of the last 14 calm tests (histamine follows a
   24-hour cycle, so the time is fixed). Calm tests are skipped while asleep,
   within 30 min of exercise, or during an attack. With fewer than 3 calm tests
@@ -38,6 +41,8 @@ def calm_tests(hidden: dict, episodes: pd.DataFrame, cfg: dict, rng: np.random.G
                answer_rate: float) -> pd.DataFrame:
     """Simulated daily calm tests for one person: columns t, hist, s1p."""
     c, bt = cfg["calm_test"], cfg["blood_test"]
+    if not c.get("per_day", 1):     # v0.5: no daily calm test
+        return pd.DataFrame({"t": np.zeros(0), "hist": np.zeros(0), "s1p": np.zeros(0)})
     t0, n = hidden["t0"], len(hidden["hist_true"])
     days = np.arange(t0 // 1440, (t0 + n) // 1440 + 1)
     times = days * 1440 + c["minute_of_day"]

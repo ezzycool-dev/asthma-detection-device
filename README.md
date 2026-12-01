@@ -1,14 +1,16 @@
 # Asthma Early Warning
 
-**Predicting asthma attacks before symptoms start, from a wearable and a prompted finger-prick blood test.**
+**Predicting asthma attacks before symptoms start, from a wearable, a peak-flow check and a prompted blood test.**
 
 [![tests](../../actions/workflows/tests.yml/badge.svg)](../../actions/workflows/tests.yml)
 
-A Rice University bioengineering team project. A wrist wearable (heart rate,
-breathing rate, SpO2) runs all the time and decides **when** a test is worth
-taking. When risk is high, the app prompts a portable finger-prick blood test
-(abbieSense-style) that returns histamine and S1P, which **confirms** the
-attack and **grades** its severity. This repository holds the logic and the
+A Rice University bioengineering team project. A research wrist wearable
+(heart rate, breathing rate, continuous SpO2; benchmarked on Garmin) runs all
+the time and decides **when** a check is worth doing. When risk is high, the
+app asks for a **peak-flow (PEF/FEV1) check**; only a yellow action-plan zone
+leads to a **Tasso+ blood test** (histamine at 20 min, S1P at 45 min), which
+**confirms** the attack and **grades** its severity. A red zone or SpO2 at or
+below 92% alerts at once. This repository holds the logic and the
 machine-learning pipeline:
 
 - **Likelihood** of an attack in the next 15 minutes, 1 hour and 6 hours
@@ -19,9 +21,12 @@ machine-learning pipeline:
 ```mermaid
 flowchart LR
     W[Wearable<br/>HR, RR, SpO2] --> M[Watch model<br/>risk vs your normal]
-    M -- risk high --> P[Prompt<br/>finger-prick test]
-    P --> T[Blood test<br/>histamine + S1P]
-    T -- normal --> Q[Stay quiet<br/>learn your normal]
+    W -- SpO2 <= 92% --> A
+    M -- risk high --> P[Prompt<br/>peak-flow check]
+    P -- green --> Q[Stay quiet<br/>2 h]
+    P -- red --> A
+    P -- yellow --> T[Tasso blood test<br/>histamine + S1P]
+    T -- normal --> R[Recheck PEF<br/>in 30 min]
     T -- high --> A[Alert + severity<br/>second-wave check]
     A -- severe, opt-in --> E[Caregiver / EMS<br/>countdown]
 ```
@@ -31,7 +36,7 @@ flowchart LR
 - **End-to-end ML system, not just a model:** labels from real patient data,
   synthetic signal generation, personal baselines, causal feature engineering,
   two LightGBM models, a PyTorch GRU, and a simulator that plays out the app
-  (prompts, missed tests, device failures, night mode) so the whole system is
+  (prompts, peak-flow zones, blood tests, missed tests, device failures, night mode) so the whole system is
   scored the way a user would experience it.
 - **Honest evaluation:** leave-one-person-out testing on 20 people and 121
   attacks, thresholds tuned on separate people, event-level metrics (attacks
@@ -39,8 +44,11 @@ flowchart LR
 - **Model comparison:** gradient-boosted trees vs a recurrent neural network,
   checked across three training seeds and under real wear-time gaps.
 - **Built to be trusted:** "why now?" explanations for every alert, opt-in
-  data sharing, no prompts from missing data, 33 tests including a
+  data sharing, no prompts from missing data, 38 tests including a
   no-look-ahead check, CI on every push.
+- **Kept in step with the hardware team:** v0.5 rebuilt the app flow to match
+  the team report (PEF gate, Tasso timing, continuous SpO2, the team's fixed
+  rule as a comparator) and measured what each change costs.
 
 **Stack:** Python, pandas, NumPy, LightGBM, PyTorch, scikit-learn, pytest,
 GitHub Actions. Design notes: [`docs/design.md`](docs/design.md), code map:
@@ -48,46 +56,51 @@ GitHub Actions. Design notes: [`docs/design.md`](docs/design.md), code map:
 [`docs/decisions.md`](docs/decisions.md), sources:
 [`docs/sources.md`](docs/sources.md).
 
-## Results (v0.4.1)
+## Results (v0.5)
 
 Leave-one-person-out on 20 people and 121 attack episodes: models and
 thresholds never see the person they are tested on.
 
 > **Read this first.** Heart rate, activity, wear time and attack timing are
-> real (AAMOS-00). Breathing rate, SpO2, histamine, S1P and the overnight
-> change before attacks are **synthetic**, and people's responses to prompts
-> are simulated. These numbers test the design and the code, not clinical
-> accuracy.
+> real (AAMOS-00). Breathing rate, SpO2, peak flow, histamine, S1P and the
+> overnight change before attacks are **synthetic**, and people's responses to
+> prompts are simulated. These numbers test the design and the code, not
+> clinical accuracy.
 
 ![Attacks caught vs prompts per day](docs/figures/fig1_prompts_vs_caught.png)
 
-**Attacks caught (alert in the 6 h before onset), watch + blood test, 70% of prompts answered:**
+**Attacks caught (alert in the 6 h before onset), 70% of prompts answered:**
 
-| Watch model | Team limit (1 prompt/day, 1 false alert/week) | ~3 prompts/day | 1-h AUROC |
+| System | Team limit (1 prompt/day, 1 false alert/week) | ~3 prompts/day | Blood tests / year (team limit) |
 | --- | --- | --- | --- |
-| LightGBM (main) | 9% | **24%** | 0.70 |
-| GRU, 3 training seeds | 11-18% | 31-37% | 0.71-0.74 |
-| LightGBM, no overnight signal | 2% | 16% | 0.64 |
-| Watch only, no blood test (LightGBM) | 0% | 18% | - |
-| Continuous implant (v0.1 design) | 12% | 71% (at ~1.6 false alerts/day) | 0.79 |
+| LightGBM watch + PEF + blood test (main) | 7% | **23%** | 38 |
+| GRU watch + PEF + blood test | 7% | 27% (33% at ~3.4/day) | 58 |
+| Watch + PEF, no blood test | 11% | 26% | 0 |
+| Team fixed rule + PEF + blood test | 6% | - | 22 |
+| Team fixed rule alone | 25% at 3.9 false alerts/week | - | 0 |
+| v0.4 flow (blood test every prompt, daily calm test) | 9% | 24% | ~600 |
+
+1-h AUROC: LightGBM 0.72, GRU 0.76, team fixed rule 0.52.
 
 What this shows:
 
-- **More prompts help up to about 3 a day, then level off** (4/day: 25%,
-  5/day: 23%). Past that, the limit is the watch being off: it was worn in
-  the hour before only 64% of attacks, and prompts are never sent from a
-  no-data state.
-- **The blood test adds value:** at similar false alerts, the watch alone
-  catches 18% vs 24%.
-- **The overnight signal helps at every setting** (+4 to +8 points); its size
-  is an assumption, so results are shown with and without it.
-- **The GRU catches more attacks in simulation but needs steady wear.** When
-  the watch was off for more than a quarter of the previous 4 h, its AUROC fell
-  to 0.62 while LightGBM held 0.74; it was also less consistent per person
-  (0.62 +/- 0.15 vs 0.65 +/- 0.13). **LightGBM stays the main watch model**;
-  the GRU is a candidate to re-test on real data.
-- **Severity is not learnable yet from the blood values** (AUROC about 0.5);
-  SpO2 grades severe attacks at the moment of an alert.
+- **The team's flow keeps the catch rate and cuts blood draws by ~15x.**
+  Gating the blood test behind a yellow peak flow and dropping the daily calm
+  test leaves the catch rate about where v0.4 was (7% vs 9%, 23% vs 24%)
+  while blood draws fall from ~600 a year to 38. That is still ~3x the
+  team's target of ~12 a year.
+- **In this simulation the blood test adds little to catching attacks** (PEF
+  alone: 11% / 26%). What it adds is grading: 78% of first alerts get the
+  severity exactly right. Without daily calm tests the blood model has no
+  personal baseline, and its severity outputs fall to chance (AUROC ~0.5).
+- **The team's fixed rule is close to chance as a risk score** (AUROC 0.52);
+  alone it catches 25% but with ~4 false alerts a week, 4x the team limit.
+  The learned watch model is what makes the prompt budget work.
+- **The GRU still catches more but needs steady wear** (v0.4.1 check: AUROC
+  0.62 vs 0.74 for LightGBM when the watch was off for over a quarter of the
+  last 4 h). **LightGBM stays the main watch model.**
+- **Past ~3 prompts a day the catch rate levels off**: the watch was worn in
+  the hour before only 64% of attacks, and nothing prompts from a no-data state.
 
 ![One attack, step by step](docs/figures/fig2_attack_timeline.png)
 
@@ -98,7 +111,7 @@ Full tables: [`docs/results.md`](docs/results.md). Figures:
 
 ```bash
 pip install -e ".[dev]"                  # add ",gru" for the PyTorch GRU
-pytest                                  # 33 tests, no data needed
+pytest                                  # 38 tests, no data needed
 # Put the AAMOS-00 CSVs in data/raw/aamos00/ (see data/README.md), then:
 python scripts/run_pipeline.py --users 113 190 343 473 514 808   # quick run, a few minutes
 python scripts/run_pipeline.py                                   # all 20 people, about 30 minutes

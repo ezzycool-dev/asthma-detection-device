@@ -1,5 +1,27 @@
 # Changelog
 
+## v0.5.0 (2026-12-01): match the team report's device and flow
+
+- Peak-flow check after every prompt, action-plan zones vs personal best
+  (green >= 80%, yellow 50-79%, red < 50%). Green: no blood test, 2-h quiet.
+  Red: urgent alert. Yellow: blood test; a normal blood result means a PEF
+  recheck 30 min later.
+- Blood test only after a yellow zone; daily calm test removed; Tasso+ draw
+  with histamine at 20 min and S1P at 45 min (alert waits for both).
+- Research watch with continuous SpO2 (one value per 5 min while worn); two
+  readings in a row at or below 92% alert at once, with an optional
+  skin-tone margin (`wearable.spo2_skin_tone_margin`).
+- Severity = worst of PEF zone, SpO2 at or below 92%, blood model.
+- Histamine kinetics per Schwartz: peak 5-10 min, baseline within 15-60 min.
+- The team's fixed rule (HR and RR > +2 z in two 5-min blocks, or SpO2 < -2 z)
+  as a comparator, with the HR part paused 30 min after a reliever puff from
+  the AAMOS smart-inhaler log.
+- New systems: GRU + PEF + blood, team rule + PEF + blood, PEF without blood,
+  v0.4 flow without PEF; blood tests per year and PEF checks per day reported.
+- Results: catch rate about the same as v0.4 (7% at the team limit, 23% at
+  ~3 prompts/day; GRU 27-33%) with blood draws down from ~600 to 38 a year.
+- Figures redrawn for the new flow; 5 new tests (38 total).
+
 ## v0.4.2 (2026-11-30): documentation refresh
 
 - README: highlights, stack, v0.4.1 results (LightGBM vs GRU), updated run

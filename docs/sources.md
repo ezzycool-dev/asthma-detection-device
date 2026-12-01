@@ -63,3 +63,10 @@ marked **low quality** are context only and are not cited in reports.
 ## App design (UI references)
 
 - Baráth S. Glucose monitoring app (FreeStyle Libre 3 redesign). Figma Community design file. https://www.figma.com/community/file/1280633137808422785/glucose-monitoring-app. Layout reference for the app prototype; check the file's license before reusing assets.
+
+## Added in v0.5
+
+- Schwartz LB. Diagnostic value of tryptase in anaphylaxis and mastocytosis. Immunol Allergy Clin North Am. 2006;26(3):451-63. (Plasma histamine peaks 5-10 min after mast-cell activation and returns to baseline within 15-60 min.)
+- Tattersfield AE, Postma DS, Barnes PJ, et al. Exacerbations of asthma: a descriptive study of 425 severe exacerbations. Am J Respir Crit Care Med. 1999;160(2):594-9. (PEF and symptoms worsen over several days before severe exacerbations.)
+- Sjoding MW, Dickson RP, Iwashyna TJ, Gay SE, Valley TS. Racial bias in pulse oximetry measurement. N Engl J Med. 2020;383(25):2477-8. (Occult hypoxemia missed ~3x more often in Black patients.)
+- Global Initiative for Asthma. Global Strategy for Asthma Management and Prevention. 2026. (Action-plan PEF zones; SpO2 < 92% as a severe sign.)

@@ -33,19 +33,19 @@ from asthma_ew.pipeline import blood_predictions, prepare, timeline, tune, worn 
 plt.rcParams.update({"font.size": 11, "axes.spines.top": False, "axes.spines.right": False})
 BLUE, GRAY, ORANGE, RED, GREEN = "#2f6fb0", "#9aa5b1", "#d0743c", "#c0392b", "#5a9a2c"
 NOTE = ("Semi-synthetic data: real AAMOS-00 heart rate, wear time and attack timing; synthetic breathing rate, "
-        "SpO2, histamine, S1P; simulated responses (70% of prompts answered).")
+        "SpO2, histamine, S1P, peak flow; simulated responses (70% of prompts answered).")
 
 
 def fig_prompts_vs_caught(runs: dict[str, dict], path: Path) -> None:
     """Left: caught vs prompts/day (blood-test systems). Right: caught vs false alerts (all systems)."""
     fig, (a1, a2) = plt.subplots(1, 2, figsize=(13, 5.4))
     lines = [  # (run, system, color, linestyle, marker, label)
-        ("with overnight", "Watch + blood test", BLUE, "-", "o", "LightGBM watch + blood test, with overnight signal"),
-        ("no overnight", "Watch + blood test", BLUE, "--", "s", "LightGBM watch + blood test, no overnight signal"),
-        ("with overnight", "HR-only watch + blood test", GRAY, "-", "D", "HR-only watch + blood test"),
-        ("with overnight", "GRU watch + blood test", GREEN, "-", "P", "GRU (neural network) watch + blood test"),
-        ("with overnight", "Watch only (no blood test)", ORANGE, "-", "^", "Watch only, no blood test"),
-        ("with overnight", "Continuous biomarkers (v0.1 design)", "#555555", ":", "v", "Continuous implant (v0.1)"),
+        ("with overnight", "Watch + PEF + blood test", BLUE, "-", "o", "LightGBM watch + PEF + blood test (v0.5)"),
+        ("no overnight", "Watch + PEF + blood test", BLUE, "--", "s", "Same, no overnight signal"),
+        ("with overnight", "GRU watch + PEF + blood test", GREEN, "-", "P", "GRU (neural network) watch + PEF + blood test"),
+        ("with overnight", "Watch + PEF (no blood test)", ORANGE, "-", "^", "Watch + PEF, no blood test"),
+        ("with overnight", "Team rule + PEF + blood test", GRAY, "-", "D", "Team fixed rule + PEF + blood test"),
+        ("with overnight", "Watch + blood test (v0.4 flow, no PEF)", "#555555", ":", "v", "v0.4 flow: blood test, no PEF"),
     ]
     for run_name, system, color, ls, marker, label in lines:
         if run_name not in runs:
@@ -53,6 +53,8 @@ def fig_prompts_vs_caught(runs: dict[str, dict], path: Path) -> None:
         df = pd.DataFrame(runs[run_name]["systems"])
         d = df[(df["system"] == system) & (df["answer_rate"] == 0.7) & (df["limits"] != "fixed rule")]
         if "limit" in system:
+            continue
+        if d.empty:
             continue
         d = d.sort_values("false_alerts_per_week")
         if d["prompts_per_day"].max() > 0:
@@ -65,14 +67,14 @@ def fig_prompts_vs_caught(runs: dict[str, dict], path: Path) -> None:
                 label=label)
     a1.set_xlabel("Test prompts per day (average)")
     a1.set_ylabel("Attacks caught (alert in 6 h before onset), %")
-    a1.set_title("Catch rate rises up to ~3 prompts/day; the GRU catches more", fontsize=12)
-    a1.legend(frameon=False, fontsize=9, loc="lower right")
-    a1.set_ylim(0, 45)
+    a1.set_title("Attacks caught vs prompts per day", fontsize=12)
+    a1.legend(frameon=False, fontsize=9, loc="upper left")
+    a1.set_ylim(0, 60)
     a2.set_xlabel("False attack alerts per day")
     a2.set_ylabel("Attacks caught, %")
     a2.set_title("Same results against false alarms (all designs)", fontsize=12)
-    a2.legend(frameon=False, fontsize=9, loc="upper left")
-    a2.set_ylim(0, 100)
+    a2.legend(frameon=False, fontsize=9, loc="upper left").remove()
+    a2.set_ylim(0, 60)
     fig.text(0.01, 0.01, NOTE + " Points: team limits, then 3, 4, 5 non-attack prompts/day.", fontsize=8, color="#555")
     fig.tight_layout(rect=(0, 0.03, 1, 1))
     fig.savefig(path, dpi=170)
@@ -113,7 +115,7 @@ def fig_attack_timeline(cfg: dict, data: dict, user: int, limits: dict, path: Pa
     t_u = tl(user)
     res = simulate(t_u, cfg, thr[0], thr[1], a, np.random.default_rng([cfg["seed"], int(user), 2]))
     eps = data[user].episodes.sort_values("onset_t")
-    alerts = [x for x in res.alerts if x["kind"] in ("confirmed", "urgent")]
+    alerts = [x for x in res.alerts if x["kind"] in ("confirmed", "urgent", "pef", "spo2")]
     pick = None
     r_all = data[user].test
     for _, e in eps.iterrows():
@@ -126,62 +128,112 @@ def fig_attack_timeline(cfg: dict, data: dict, user: int, limits: dict, path: Pa
     if pick is None:
         return f"no caught attack for user {user}"
     o = float(pick["onset_t"])
-    lo, hi = min(first_alert["t"], o) - 300, o + 60
+    lead = o - first_alert["t"]
+    lo, hi = o - 360, o + 30
     r = data[user].test
-    w = (r["t"] >= lo) & (r["t"] <= hi)
-    x = (r.loc[w, "t"] - o) / 60
-    fig, axes = plt.subplots(3, 1, figsize=(10, 7.5), sharex=True, gridspec_kw={"height_ratios": [1.2, 1, 1]})
-    ax = axes[0]
-    ax.plot(x, r.loc[w, "hr_value"], color=RED, lw=1.2, label="Heart rate (bpm)")
-    ax2 = ax.twinx()
-    ax2.plot(x, r.loc[w, "rr_value"], color=BLUE, lw=1.2, label="Breathing rate (/min)")
-    ax2.spines["top"].set_visible(False)
-    sp = r.loc[w & r["spo2_age"].eq(0), ["t", "spo2_value"]]
-    ax.set_ylabel("HR (bpm)", color=RED)
-    ax2.set_ylabel("RR (/min)", color=BLUE)
-    ax.set_title(f"1. Watch: heart rate and breathing rate (SpO2 readings: {len(sp)} in this window)", fontsize=11,
-                 loc="left")
-    ax = axes[1]
-    tw = (t_u.t >= lo) & (t_u.t <= hi)
-    ax.plot((t_u.t[tw] - o) / 60, t_u.p[tw], color="#333", lw=1.5)
-    ax.axhline(thr[0], color=RED, ls="--", lw=1)
-    ax.axhline(thr[0] * cfg["alerts"]["rising_fraction"], color=ORANGE, ls="--", lw=1)
-    ax.set_yscale("log")
-    ax.set_ylim(max(1e-4, t_u.p[tw][t_u.p[tw] > 0].min() * 0.8) if (t_u.p[tw] > 0).any() else 1e-4, 1)
-    ax.text(x.min(), thr[0] * 1.15, " high: prompt a test", color=RED, fontsize=9, va="bottom")
-    ax.text(x.min(), thr[0] * cfg["alerts"]["rising_fraction"] * 0.85, " rising: SpO2 check", color=ORANGE,
-            fontsize=9, va="top")
-    ax.set_ylabel("Risk within 1 h (log)")
-    ax.set_title("2. Watch model risk and tiers", fontsize=11, loc="left")
-    ax = axes[2]
-    ax.set_ylim(0, 4)
-    ax.set_yticks([])
-    marks = {"missed": (GRAY, "x", "Prompt missed"), "normal": (GREEN, "o", "Test: normal"),
-             "high": (RED, "o", "Test: high"), "device_failure": (GRAY, "s", "Device failure"),
-             "ok": (BLUE, "o", "Second test"), "late": (GRAY, "o", "Test after onset")}
-    shown = set()
-    for q in res.prompts:
-        if lo <= q["t"] <= hi:
-            c, mk, lab = marks.get(q["outcome"], (GRAY, "o", q["outcome"]))
-            ax.scatter((q["t"] - o) / 60, 2.6, color=c, marker=mk, s=70, label=None if lab in shown else lab, zorder=3)
-            shown.add(lab)
-    for al in res.alerts:
-        if lo <= al["t"] <= hi and al["kind"] != "late":
-            ax.scatter((al["t"] - o) / 60, 1.2, color=RED, marker="v", s=120, zorder=3,
-                       label=None if "Attack alert" in shown else "Attack alert")
-            shown.add("Attack alert")
-            ax.annotate(f"alert, {['', 'mild', 'moderate', 'severe'][al['grade']]}\n{(o - al['t']):.0f} min early",
-                        ((al["t"] - o) / 60, 1.2), textcoords="offset points", xytext=(8, -4), fontsize=9)
-    ax.legend(frameon=False, fontsize=9, loc="upper left", ncol=3)
-    ax.set_title("3. App: prompts, blood tests and alerts", fontsize=11, loc="left")
-    for a_ in axes:
-        a_.axvline(0, color="#000", lw=1.2)
-    axes[2].text(0, 3.6, "attack onset ", fontsize=9, va="top", ha="right")
-    axes[2].set_xlabel("Hours relative to attack onset")
+    w = ((r["t"] >= lo) & (r["t"] <= hi)).to_numpy()
+    rw = r.loc[w].copy()
+    x = ((rw["t"] - o) / 60).to_numpy()
     sev = {1: "mild", 2: "moderate", 3: "severe"}[int(pick["severity"])]
-    fig.suptitle(f"One attack, step by step (person {user}, {sev} attack, left out of training)", fontsize=13)
-    fig.text(0.01, 0.005, NOTE, fontsize=8, color="#555")
-    fig.tight_layout(rect=(0, 0.02, 1, 0.97))
+    LIGHT_RED, LIGHT_ORANGE, SLEEP = "#fbe3e0", "#fdf0e4", "#eef0f3"
+
+    fig, axes = plt.subplots(3, 1, figsize=(11, 8.2), sharex=True,
+                             gridspec_kw={"height_ratios": [1.15, 1.15, 0.75], "hspace": 0.32})
+
+    def shade_sleep(ax):
+        asleep = rw["ctx_asleep"].fillna(0).to_numpy() > 0
+        if asleep.any():
+            ax.fill_between(x, 0, 1, where=asleep, transform=ax.get_xaxis_transform(), color=SLEEP, lw=0, zorder=0)
+
+    # 1. watch signals as change from this person's normal (same units, one axis)
+    ax = axes[0]
+    shade_sleep(ax)
+    for col, color, label in [("hr_z", RED, "Heart rate"), ("rr_z", BLUE, "Breathing rate")]:
+        v = pd.Series(rw[col].to_numpy(dtype=float)).rolling(6, min_periods=2, center=True).mean()
+        ax.plot(x, v, color=color, lw=2)
+        ax.lines[-1].set_label(label)
+    ax.axhline(0, color="#999", lw=0.8)
+    ax.text(-3.0, 0.08, "this person's normal", color="#777", fontsize=8.5, va="bottom", ha="center")
+    ax.legend(frameon=False, loc="lower left", ncol=2, fontsize=10)
+    ax.set_ylabel("Change from normal\n(SDs, 30-min average)")
+    ax.set_title("1  The watch: heart rate and breathing rate compared with this person's normal", loc="left",
+                 fontsize=11.5, fontweight="bold")
+
+    # 2. watch model risk with tier bands
+    ax = axes[1]
+    shade_sleep(ax)
+    hi_thr = thr[0]
+    rise_thr = thr[0] * cfg["alerts"]["rising_fraction"]
+    tw = (t_u.t >= lo) & (t_u.t <= hi)
+    pr = np.clip(t_u.p[tw], 1e-4, 1)
+    ymin = max(1e-4, min(pr.min(), rise_thr) / 2)
+    ax.plot((t_u.t[tw] - o) / 60, pr, color="#222", lw=2)
+    ax.axhline(hi_thr, color=RED, ls=":", lw=1.4)
+    ax.set_yscale("log")
+    ax.set_ylim(ymin, 1)
+    ax.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{100 * v:g}%"))
+    ax.text(-2.05, hi_thr * 0.8, "prompt threshold (high tier)", color=RED, fontsize=9, va="top", ha="right")
+    ax.set_ylabel("Predicted risk of an\nattack within 1 h (log)")
+    ax.set_title("2  The watch model: predicted risk climbs about 100-fold over the last 3 hours", loc="left",
+                 fontsize=11.5, fontweight="bold")
+
+    # 3. app events, labelled directly
+    ax = axes[2]
+    shade_sleep(ax)
+    ax.set_ylim(0, 1)
+    ax.set_yticks([])
+    ax.spines["left"].set_visible(False)
+    ax.axhline(0.45, color="#ccc", lw=1, zorder=1)
+    style = {"missed": (GRAY, "X", "Prompt\nmissed"), "normal": (GREEN, "o", "Blood test:\nnormal"),
+             "green": (GREEN, "o", "PEF:\ngreen"), "yellow": (ORANGE, "o", "PEF:\nyellow"),
+             "red": (RED, "o", "PEF:\nred"),
+             "high": (RED, "o", "PEF yellow ->\nblood test high"), "ok": (BLUE, "o", "Second\ntest"),
+             "device_failure": (GRAY, "s", "Test\nfailed"), "late": (GRAY, "o", "Result\nafter onset")}
+    events = [((q["t"] - o) / 60, *style.get(q["outcome"], (GRAY, "o", q["outcome"])))
+              for q in res.prompts if lo <= q["t"] <= hi]
+    q_min = cfg["prompts"]["quiet_after_normal_min"]
+    labelled = False
+    for q in res.prompts:
+        retested = any(x["kind"] == "retest" and 0 < x["t"] - q["t"] <= 60 for x in res.prompts)
+        if q["outcome"] == "green" and lo <= q["t"] <= hi and not retested:
+            qs = (q["t"] - o) / 60 + cfg["peak_flow"]["check_min"] / 60
+            ax.axvspan(qs, qs + q_min / 60, ymin=0.3, ymax=0.6, color="#e8f3e3", zorder=0)
+            labelled = qs + q_min / 60
+    if labelled:
+        ax.text(labelled - 0.05, 0.36, "quiet 2 h after a green PEF", color=GREEN, fontsize=8.5,
+                ha="right", va="center")
+    last_x, level = -99.0, 0
+    for ex, c, mk, lab in sorted(events):
+        level = 1 - level if ex - last_x < 0.45 else 0
+        ax.scatter(ex, 0.45, color=c, marker=mk, s=110, zorder=3, edgecolor="white", linewidth=1)
+        ax.text(ex, 0.72 if level == 0 else 0.05, lab, color=c, fontsize=9, ha="center",
+                va="bottom", fontweight="bold")
+        last_x = ex
+    ax.set_title("3  The app: prompts, peak-flow checks and Tasso blood tests", loc="left", fontsize=11.5, fontweight="bold")
+    ax.set_xlabel("Hours before the attack starts")
+
+    # alert and onset lines across every panel
+    ax_alert = -lead / 60
+    for a_ in axes:
+        a_.axvline(ax_alert, color=RED, ls="--", lw=1.6, zorder=2)
+        a_.axvline(0, color="#111", lw=1.6, zorder=2)
+    axes[1].text(ax_alert - 0.05, 0.55, f"Alert sent\n({sev}, {lead:.0f} min early)", color=RED, fontsize=9.5,
+                 fontweight="bold", ha="right", va="top")
+    axes[2].text(0.05, 0.95, "Attack\nstarts", color="#111", fontsize=9.5, fontweight="bold", ha="left", va="top")
+    axes[2].set_xlim(-6, 0.5)
+    axes[2].set_xticks(range(-6, 1))
+    axes[2].set_xticklabels([f"{-h} h" if h else "0" for h in range(-6, 1)])
+    if (rw["ctx_asleep"].fillna(0) > 0).any():
+        axes[0].text(0.995, 0.97, "gray = asleep (no prompts at night)", transform=axes[0].transAxes, fontsize=8.5,
+                     color="#777", ha="right", va="top")
+
+    why = {"confirmed": "a yellow peak flow and a high blood test raised", "pef": "a low peak flow raised",
+           "spo2": "SpO2 at or below 92% raised", "urgent": "the urgent tier raised"}.get(first_alert["kind"], "raised")
+    fig.suptitle(f"One {sev} attack, step by step: {why} the alert {lead:.0f} minutes before onset",
+                 fontsize=13.5, fontweight="bold", x=0.01, ha="left", y=0.995)
+    fig.text(0.01, 0.955, f"Person {user}, left out of training. Red dashed line: alert sent. Black line: attack starts.", fontsize=9.5, color="#444")
+    fig.text(0.01, 0.005, NOTE, fontsize=8, color="#666")
+    fig.subplots_adjust(left=0.1, right=0.98, top=0.88, bottom=0.08)
     fig.savefig(path, dpi=170)
     plt.close(fig)
     return f"user {user}, onset t={o:.0f}, first alert {o - first_alert['t']:.0f} min before"

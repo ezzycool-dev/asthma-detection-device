@@ -37,7 +37,7 @@ def test_high_risk_prompts_and_confirmed_test_alerts(cfg):
     first = res.prompts[0]
     assert first["kind"] == "risk" and first["outcome"] == "high"
     a = res.alerts[0]
-    assert a["kind"] == "confirmed" and 600 + 12 <= a["t"] <= 600 + 30   # start delay 2-20 + 10 min result
+    assert a["kind"] == "confirmed" and 600 + 47 <= a["t"] <= 600 + 65   # start delay 2-20 + 45 min (S1P result)
     assert any(q["kind"] == "second" for q in res.prompts)               # second-wave check follows
 
 
@@ -146,3 +146,54 @@ def test_no_prompts_while_watch_is_off(cfg):
     res = simulate(tl, _quiet_cfg(cfg), 0.5, 0.5, 1.0, np.random.default_rng(0))
     assert not any(500 <= q["t"] < 1000 for q in res.prompts)
     assert (timeline(d, p, blood_p, needs_watch=False).p == 0.9).all()   # implant comparator needs no watch
+
+
+# ------------------------------------------------------------------ v0.5 --
+
+def _pef_timeline(pef):
+    tl = _timeline()
+    tl.pef = np.full(len(tl.t), pef)
+    tl.p[(tl.t >= 600) & (tl.t < 700)] = 0.6      # high, not a clash
+    tl.blood["p_y_60"][:] = 0.9
+    return tl
+
+
+def _no_noise(cfg):
+    c = _quiet_cfg(cfg)
+    return {**c, "peak_flow": {**c["peak_flow"], "read_cv": 0.0}}
+
+
+def test_green_peak_flow_means_no_blood_test(cfg):
+    res = simulate(_pef_timeline(0.95), _no_noise(cfg), 0.5, 0.5, 1.0, np.random.default_rng(0))
+    assert res.prompts[0]["outcome"] == "green" and res.blood_tests == [] and res.alerts == []
+
+
+def test_yellow_peak_flow_leads_to_blood_test_and_graded_alert(cfg):
+    res = simulate(_pef_timeline(0.65), _no_noise(cfg), 0.5, 0.5, 1.0, np.random.default_rng(0))
+    assert res.blood_tests and res.alerts[0]["kind"] == "confirmed" and res.alerts[0]["grade"] >= 2
+
+
+def test_red_peak_flow_alerts_at_once_without_blood(cfg):
+    res = simulate(_pef_timeline(0.40), _no_noise(cfg), 0.5, 0.5, 1.0, np.random.default_rng(0))
+    a = res.alerts[0]
+    assert a["kind"] == "pef" and a["grade"] == 3 and res.blood_tests == []
+
+
+def test_spo2_at_or_below_92_twice_escalates(cfg):
+    tl = _timeline(spo2=91.0)
+    tl.spo2_prev = np.full(len(tl.t), 92.0)
+    res = simulate(tl, _quiet_cfg(cfg), 0.5, 0.5, 1.0, np.random.default_rng(0))
+    assert res.alerts and res.alerts[0]["kind"] == "spo2" and res.alerts[0]["grade"] == 3
+    tl.spo2_prev[:] = 96.0                         # one low reading only: no alert
+    assert simulate(tl, _quiet_cfg(cfg), 0.5, 0.5, 1.0, np.random.default_rng(0)).alerts == []
+
+
+def test_team_rule_needs_two_blocks_and_pauses_hr_after_puff():
+    from asthma_ew.features import team_rule
+    n = 30
+    z = np.r_[np.zeros(10), np.full(20, 3.0)]
+    feats = {"hr_z": z, "rr_z": z, "spo2_z": np.zeros(n)}
+    out = team_rule(feats, pd.DataFrame({"puff_pause": np.zeros(n)}))
+    assert out[:18].sum() == 0 and out[-1] == 1     # needs two 5-min block means above +2
+    paused = team_rule(feats, pd.DataFrame({"puff_pause": np.ones(n)}))
+    assert paused.sum() == 0

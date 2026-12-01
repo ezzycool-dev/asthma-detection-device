@@ -1,4 +1,97 @@
-# Results v0.4 (leave-one-person-out, semi-synthetic data)
+# Results v0.5 (leave-one-person-out, semi-synthetic data)
+
+20 people, 121 attack episodes (28% simulated as late responses). Heart rate, activity and attack timing are real (AAMOS-00); breathing rate, SpO2, histamine S1P and peak flow are synthetic, and people's responses to prompts are simulated. These numbers test the design and the code, not clinical performance.
+
+The watch was worn for at least half of the hour before 64% of attacks (real AAMOS-00 wear time); when it is off, nothing can trigger a test.
+
+Overnight HR/RR change before attacks: on (size is an assumption; see configs/default.yaml).
+
+Thresholds are tuned on separate calibration people for at most 1 non-attack test prompt per day and at most 1 false attack alert per week, at a 70% answer rate.
+
+## Whole system, event by event
+
+An attack is caught if an attack alert came in the 6 h before onset. Lead = time from the first alert to onset.
+
+| System | Caught (6 h) | Caught, alert in last hour | Lead >= 15 min | Median lead (min) | False alerts / week | Test prompts / day | Non-attack prompts / day | PEF checks / day | Blood tests / year |
+|---|---|---|---|---|---|---|---|---|---|
+| Watch + PEF + blood test | 0.07 | 0.01 | 0.07 | 178 | 0.67 | 0.83 | 0.78 | 0.70 | 38 |
+| GRU watch + PEF + blood test | 0.07 | 0.00 | 0.07 | 220 | 0.75 | 0.90 | 0.83 | 0.60 | 58 |
+| Team rule + PEF + blood test | 0.06 | 0.00 | 0.06 | 236 | 0.72 | 0.37 | 0.34 | 0.40 | 22 |
+| Watch + PEF (no blood test) | 0.11 | 0.06 | 0.08 | 54 | 0.75 | 0.86 | 0.80 | 0.71 | 0 |
+| Watch + blood test (v0.4 flow, no PEF) | 0.07 | 0.04 | 0.05 | 45 | 1.03 | 0.89 | 0.84 | 0.00 | 301 |
+| Watch only (no PEF, no blood test) | 0.01 | 0.01 | 0.01 | 60 | 0.07 | 0.00 | 0.00 | 0.00 | 0 |
+| GRU watch only (no PEF, no blood test) | 0.07 | 0.04 | 0.04 | 15 | 0.27 | 0.00 | 0.00 | 0.00 | 0 |
+| Team rule alone (no PEF, no blood test) | 0.25 | 0.12 | 0.17 | 62 | 3.89 | 0.00 | 0.00 | 0.00 | 0 |
+| 2-of-3 rule (HR, RR) | 0.65 | 0.05 | 0.63 | 290 | 46.70 | 0.00 | 0.00 | 0.00 | 0 |
+
+## Looser alarm limits (same people, thresholds re-tuned)
+
+Prompt limits count prompts not followed by an attack; the table shows all prompts per day.
+
+| System | Limits | Caught (6 h) | Lead >= 15 min | Median lead (min) | False alerts / week | Test prompts / day | Blood tests / year |
+|---|---|---|---|---|---|---|---|
+| Watch + PEF + blood test | 3 prompt/day, 7 false alert/week | 0.23 | 0.21 | 195 | 4.00 | 2.90 | 174 |
+| GRU watch + PEF + blood test | 3 prompt/day, 7 false alert/week | 0.27 | 0.25 | 165 | 3.43 | 2.51 | 140 |
+| Watch + PEF (no blood test) | 3 prompt/day, 7 false alert/week | 0.26 | 0.24 | 180 | 4.12 | 2.96 | 0 |
+| Watch + PEF + blood test | 4 prompt/day, 7 false alert/week | 0.21 | 0.20 | 232 | 5.58 | 3.88 | 207 |
+| GRU watch + PEF + blood test | 4 prompt/day, 7 false alert/week | 0.33 | 0.29 | 215 | 4.79 | 3.40 | 174 |
+| Watch + PEF (no blood test) | 4 prompt/day, 7 false alert/week | 0.33 | 0.27 | 216 | 5.99 | 3.85 | 0 |
+| Watch + PEF + blood test | 5 prompt/day, 7 false alert/week | 0.21 | 0.21 | 175 | 7.25 | 4.71 | 234 |
+| GRU watch + PEF + blood test | 5 prompt/day, 7 false alert/week | 0.31 | 0.28 | 245 | 6.42 | 4.26 | 188 |
+| Watch + PEF (no blood test) | 5 prompt/day, 7 false alert/week | 0.32 | 0.31 | 222 | 8.27 | 4.79 | 0 |
+
+## Answer rate (watch + PEF + blood test)
+
+| Answer rate | Caught (6 h) | Lead >= 15 min | False alerts / week | Prompts missed | Device failures | Caught by blood test | Caught by urgent tier | Caught by PEF zone | Caught by SpO2 <= 92% | Blood tests / year |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 70% | 0.07 | 0.07 | 0.67 | 0.30 | 8 | 7 | 2 | 0 | 0 | 38 |
+| 60% | 0.08 | 0.06 | 0.67 | 0.41 | 4 | 9 | 1 | 0 | 0 | 33 |
+| 80% | 0.08 | 0.08 | 0.63 | 0.20 | 10 | 8 | 2 | 0 | 0 | 45 |
+| 40% | 0.07 | 0.07 | 0.62 | 0.59 | 5 | 7 | 2 | 0 | 0 | 28 |
+
+## Severity at the first alert (watch + PEF + blood test)
+
+| Answer rate | Grade exactly right | Graded too low | Severe attacks graded severe | Second-wave warnings / week |
+|---|---|---|---|---|
+| 70% | 0.78 | 0.11 | - | 0.02 |
+| 60% | 0.70 | 0.10 | - | 0.01 |
+| 80% | 0.70 | 0.10 | - | 0.01 |
+| 40% | 0.67 | 0.00 | - | 0.01 |
+
+## Model level
+
+AUROC ranks risk scores (0.5 = chance). Watch outputs are scored on every 5-min check; blood outputs on simulated tests (severity only before attacks).
+
+| Model | Output | AUROC | AUPRC | Positive share |
+|---|---|---|---|---|
+| Watch model | y_15 | 0.77 | 0.016 | 0.001 |
+| Watch model | y_60 | 0.72 | 0.019 | 0.004 |
+| Watch model | y_360 | 0.65 | 0.053 | 0.026 |
+| HR-only watch model | y_60 | 0.62 | 0.008 | 0.004 |
+| Continuous biomarkers (v0.1) | y_60 | 0.80 | 0.165 | 0.004 |
+| 2-of-3 rule | y_60 | 0.55 | 0.006 | 0.004 |
+| Team fixed rule | y_60 | 0.52 | 0.005 | 0.004 |
+| GRU watch model | y_60 | 0.76 | 0.045 | 0.004 |
+| Blood model | y_60 | 0.73 | 0.230 | 0.068 |
+| Blood model | sev_moderate | 0.47 | 0.695 | 0.702 |
+| Blood model | sev_severe | 0.51 | 0.111 | 0.107 |
+| Blood model | wave | 0.58 | 0.534 | 0.474 |
+
+Per-person AUROC of the watch model (1 h): mean 0.65, SD 0.16, range 0.21-0.82
+Per-person AUROC of the GRU watch model (1 h): mean 0.66, SD 0.17, range 0.25-0.84
+
+## Example "Why now?" explanation (watch model)
+
+60 min before an attack, risk within 1 h = 0.32. Reasons:
+- night age h
+- night rr z
+- heart rate has been unusually changeable over the last hour
+
+
+---
+
+# Previous version (v0.4 flow: blood test after every prompt, daily calm test)
+
 
 20 people, 121 attack episodes (28% simulated as late responses). Heart rate, activity and attack timing are real (AAMOS-00); breathing rate, SpO2, histamine and S1P are synthetic, and people's responses to prompts are simulated. These numbers test the design and the code, not clinical performance.
 

@@ -24,10 +24,15 @@ labels:
 
 # ---------------------------------------------------------------- hardware --
 wearable:
-  form: wrist                        # default: Apple Watch-style
+  form: wrist                        # v0.5: the team's research watch (MAX86141 + nRF52840), benchmarked on Garmin
   hr_rr_interval_min: 1
-  spo2_background_interval_min: 30   # sparse; only taken while still (sitting or asleep)
-  spo2_background_success: 0.7       # share of background attempts that give a reading
+  spo2_continuous: true              # v0.5: SpO2 read continuously while worn (v0.4: every 30 min, only when still)
+  spo2_background_interval_min: 5    # one stored SpO2 value per 5 min
+  spo2_background_success: 0.9       # share of 5-min slots with a usable reading while still
+  spo2_active_success: 0.5           # ... while moving (motion artifact)
+  spo2_escalate_pct: 92              # SpO2 at or below this -> urgent alert at once (team action plan)
+  spo2_skin_tone_margin: 0           # % points added to the escalation cut-off; pulse oximeters read
+                                     # 1-2 points high on darker skin (occult hypoxemia), see docs/decisions.md
   spo2_on_demand_when: rising        # risk tier that triggers an on-demand reading
   spo2_on_demand_gap_min: 15         # at most one on-demand reading per 15 min
   spo2_recent_max_age_min: 60        # a reading older than this is not "recent"
@@ -35,8 +40,10 @@ wearable:
 
 blood_test:
   outputs: [histamine, s1p]          # 2 final values; averaging done in the device
-  sample: plasma
-  result_delay_min: 10               # default: test start -> result
+  sample: capillary blood, Tasso+ upper-arm draw, card + home reader
+  result_delay_min: 45               # v0.5: S1P result 45 min after the draw (the alert waits for both values)
+  histamine_delay_min: 20            # v0.5: histamine result 20 min after the draw
+  only_after_pef: yellow             # v0.5: blood test only when the peak-flow check is in the yellow zone
   start_delay_min: [2, 20]           # default: prompt -> user starts the test
   measurement_cv: 0.08               # device-level noise after its own averaging
   histamine_lod_ng_ml: null          # default: device resolves resting levels
@@ -57,8 +64,16 @@ adherence:
   answer_rate: 0.7                   # main runs (thresholds are tuned here)
   scenarios: [0.6, 0.8, 0.4]         # also scored at 60%, 80%, and 40% (stress test)
 
+peak_flow:                           # v0.5: PEF/FEV1 check after every prompt (asthma action-plan zones)
+  green_pct: 80                      # >= 80% of personal best: green (no blood test, 2-h quiet period)
+  red_pct: 50                        # < 50%: red (urgent alert at once); between: yellow (blood test)
+  check_min: 2                       # time to blow 3 times and read the best
+  read_cv: 0.06                      # effort-dependent reading noise
+  recheck_after_min: 30              # yellow + normal blood result: recheck PEF after 30 min
+  reliever_pause_min: 30             # rule comparator ignores HR for 30 min after a reliever puff
+
 calm_test:
-  per_day: 1
+  per_day: 0                         # v0.5: no daily calm test (v0.4: 1); blood baseline = population values
   minute_of_day: 600                 # 10:00, same time every day (histamine has a daily rhythm)
   baseline_tests: 14                 # blood baseline = median of the last 14 calm tests
   min_tests: 3                       # fewer than this -> blend with the population value
@@ -91,8 +106,8 @@ synthetic:
     baseline_sd: 0.08
     peak_mean: 0.64
     peak_sd: 0.30
-    rise_min: 10
-    decay_halflife_min: 15
+    rise_min: 7                      # v0.5: Schwartz kinetics - peak 5-10 min after exposure ...
+    decay_halflife_min: 10           # ... back to baseline within 15-60 min (v0.4: 10 / 15)
     noise_sd: 0.03                   # continuous-sensor noise (v0.1 comparator only)
     circadian_amp: 0.03
   # S1P (plasma, normalized to the person's baseline). Rises over ~45 min and
@@ -123,6 +138,14 @@ synthetic:
     noise_sd: 0.5
     attack_drop: {1: 1.5, 2: 3.5, 3: 6.5}   # % points by severity (mild, moderate, severe)
     drop_start_min: 30               # starts falling 30 min before onset
+  pef:                               # v0.5: share of personal-best peak flow (hidden; read by PEF checks)
+    person_mean: [0.85, 0.95]        # usual share of personal best
+    day_sd: 0.04
+    attack_drop: {1: 0.15, 2: 0.30, 3: 0.50}   # fall by severity (mild, moderate, severe)
+    drop_start_min: 60               # starts falling up to 60 min before onset (with the breathing change)
+    pre_days: 3                      # slow fall over the 3 days before an attack (Tattersfield 1999, FACET) ...
+    pre_drop: 0.06                   # ... by up to 6% of personal best (assumption)
+    early_phase_drop: 0.15           # late responses: early-phase dip 10-60 min after the exposure (dual response)
   false_exposure_per_week: 1.0       # histamine blips with no attack
   # Overnight change in the nights before an attack (Huffaker 2018, children,
   # bed sensor): nocturnal HR was the strongest predictor and RR also mattered;

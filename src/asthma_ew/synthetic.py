@@ -101,7 +101,7 @@ def generate(grid: pd.DataFrame, episodes: pd.DataFrame, cfg: dict, rng: np.rand
 
     lead_lo, lead_hi = s["exposure_lead_min"]
     late_lo, late_hi = s["late_lead_hours"]
-    kinds = []
+    kinds, exposures = [], []
     for _, e in episodes.iterrows():
         sev = int(e["severity"])
         k = SEVERITY_SCALE[sev]
@@ -112,6 +112,7 @@ def generate(grid: pd.DataFrame, episodes: pd.DataFrame, cfg: dict, rng: np.rand
             exposure = onset - 60 * rng.uniform(late_lo, late_hi)
         else:
             exposure = onset - rng.uniform(lead_lo, lead_hi)
+        exposures.append(exposure)
         peak = max(prof["hist_base"] * 1.5, rng.normal(h["peak_mean"], h["peak_sd"])) * k
         hist += (peak - prof["hist_base"]) * _spike(t, exposure, h["rise_min"], h["decay_halflife_min"])
         rise = max(0.05, rng.normal(p["rise_pct_mean"], p["rise_pct_sd"])) * k
@@ -162,11 +163,18 @@ def generate(grid: pd.DataFrame, episodes: pd.DataFrame, cfg: dict, rng: np.rand
     out["rr"] = rr + rng.normal(0, rr_cfg["sd"], n)
     out["hr"] = out["hr"] + hr_add          # NaN (watch off) stays NaN
 
-    # Background SpO2: tried every 30 min, only while still and worn
+    # Background SpO2. v0.4: tried every 30 min, only while still and worn.
+    # v0.5 (research watch): one value per 5 min whenever worn; fewer usable
+    # readings while moving (motion artifact).
     w = cfg["wearable"]
-    still = (grid["activity"].isin(["sedentary", "sleep", "other"]) & (grid["q_hr"] > 0)).to_numpy()
+    worn = (grid["q_hr"] > 0).to_numpy()
+    still = (grid["activity"].isin(["sedentary", "sleep", "other"])).to_numpy() & worn
     slot = (t % w["spo2_background_interval_min"]) == 0
-    took = slot & still & (rng.random(n) < w["spo2_background_success"])
+    if w.get("spo2_continuous", False):
+        ok_p = np.where(still, w["spo2_background_success"], w["spo2_active_success"])
+        took = slot & worn & (rng.random(n) < ok_p)
+    else:
+        took = slot & still & (rng.random(n) < w["spo2_background_success"])
     reading = np.minimum(np.round(out["spo2_true"].to_numpy() + rng.normal(0, w["spo2_read_noise_sd"], n)), 100)
     out["spo2"] = np.where(took, reading, np.nan)
 
@@ -179,5 +187,44 @@ def generate(grid: pd.DataFrame, episodes: pd.DataFrame, cfg: dict, rng: np.rand
     out["q_rr"] = out["q_hr"]
     out.loc[out["q_rr"] == 0, "rr"] = np.nan
     out["q_spo2"] = out["spo2"].notna().astype(float)
+    out["pef_true"] = _pef(t, grid, episodes, cfg, kinds, exposures)
     prof["episode_kind"] = kinds
     return out, prof
+
+
+def _pef(t: np.ndarray, grid: pd.DataFrame, episodes: pd.DataFrame, cfg: dict,
+         kinds: list | None = None, exposures: list | None = None) -> np.ndarray:
+    """Hidden peak flow as a share of personal best (v0.5). Read only by the PEF
+    checks the app asks for after a prompt. Uses its own random stream so the
+    other signals match v0.4 for the same seed.
+
+    Three parts: (1) a slow fall over the days before an attack (FACET diary
+    data, Tattersfield 1999); (2) for late responses, the early-phase dip right
+    after the exposure hours before onset (dual allergic response); (3) the
+    main fall with the breathing change around onset. Sizes are assumptions
+    (configs/default.yaml, synthetic.pef).
+    """
+    pc = cfg["synthetic"].get("pef")
+    if not pc:
+        return np.full(len(t), np.nan)
+    rng = np.random.default_rng([cfg["seed"], int(grid["user_key"].iloc[0]), 5])
+    days = (t // 1440).astype(int)
+    d0 = days.min()
+    daily = rng.normal(0, pc["day_sd"], days.max() - d0 + 1)
+    pef = rng.uniform(*pc["person_mean"]) + daily[days - d0]
+    kinds = kinds or ["early"] * len(episodes)
+    exposures = exposures or [np.nan] * len(episodes)
+    for (_, e), kind, ex in zip(episodes.iterrows(), kinds, exposures):
+        onset, sev = float(e["onset_t"]), int(e["severity"])
+        k = SEVERITY_SCALE[sev]
+        pre = 1440 * pc.get("pre_days", 0)
+        if pre:
+            ramp = np.clip((t - (onset - pre)) / pre, 0, 1) * (t < onset + 360)
+            pef = pef - pc.get("pre_drop", 0) * k * ramp
+        if kind == "late" and not np.isnan(ex):
+            dip = pc.get("early_phase_drop", 0) * k * rng.uniform(0.7, 1.3)
+            pef = pef - dip * _plateau(t, ex + 10, 20, 30, 60)
+        drop = pc["attack_drop"][sev] * rng.uniform(0.8, 1.2)
+        start = onset - pc["drop_start_min"] * rng.uniform(0.5, 1.0)
+        pef = pef - drop * _plateau(t, start, onset - start + 30, 120, 240)
+    return np.clip(pef, 0.15, 1.1)

@@ -72,3 +72,24 @@ and live in `configs/default.yaml`.
 | Overnight signal size in the simulation | Before 40% of attacks, sleep HR +4 bpm and RR +1.5/min, building over 1-3 nights (scaled by severity) | The paper reports no bpm; this is an assumption, and results are shown with and without it |
 | Prompt limits scored | Team limits (1/day) plus 3, 4 and 5 non-attack prompts/day | Team question: how many prompts buy how many caught attacks |
 | Watch off | No prompts and no urgent alerts from a no-data state; watch models train on worn minutes only | Design rule ("worn and signal good?"); the model otherwise learned "no data = risky" |
+
+## v0.5: matching the team report (Dec 1)
+
+The full team report describes the device the team is building. v0.5 brings
+the code in line with it. Each row is a config value in `configs/default.yaml`.
+
+| Decision | Choice | Why |
+| --- | --- | --- |
+| Wearable | The team's research watch (MAX86141 optical front end + nRF52840), with Garmin as the benchmark for what to track accurately | Team report; a custom watch can read SpO2 continuously |
+| SpO2 | Continuous while worn: one value per 5 min (90% usable at rest, 50% while moving) | Replaces v0.4's sparse Apple Watch-style readings |
+| SpO2 escalation | Two readings in a row at or below 92% -> urgent alert at once, any time | Team action plan; GINA/NAEPP severe cut-off |
+| Skin-tone margin | `spo2_skin_tone_margin` (% points added to the 92% cut-off), 0 by default | Pulse oximeters read ~1-2 points high on darker skin and miss occult hypoxemia (Sjoding 2020); the margin lets the app escalate earlier instead of trusting a borderline reading |
+| Confirmation | Peak flow (PEF/FEV1) check after every prompt, zones vs personal best: green >= 80%, yellow 50-79%, red < 50% | Team report; standard asthma action-plan zones |
+| Blood test | Only after a yellow zone (red alerts at once; green starts the 2-h quiet period) | Team report: ~12 blood tests a year |
+| Calm test | Off (v0.4: one a day); the blood baseline is the population value | A daily draw breaks the ~12 tests/year budget |
+| Blood draw | Tasso+ upper-arm draw, card + home reader; histamine at 20 min, S1P at 45 min; the alert waits for both | Team report (v0.4: finger prick, 10 min) |
+| Severity | Worst of: PEF zone (yellow -> at least moderate, red -> severe), SpO2 at or below 92%, blood model | Team report |
+| Histamine timing | Peak 5-10 min after exposure, back to baseline within 15-60 min (rise 7 min, half-life 10 min) | Schwartz (team report); fits the rest of the data, where signals arrive late |
+| Reliever puffs | Pause the HR part of the team rule for 30 min after a salbutamol puff (AAMOS smart-inhaler log, hour + 30 min) | Salbutamol raises heart rate on its own. Puffs are NOT an ML input: the attack labels are built from the same puffs, so they would leak the answer |
+| Team rule (comparator) | HR and RR both > +2 z in two back-to-back 5-min block means, or SpO2 < -2 z | The report's detection rule, run as its own system (alone, and + PEF + blood test) |
+| Simulated PEF | Usual 85-95% of best; daily noise; slow fall over 3 days before attacks (up to 6%); early-phase dip after the exposure for late responses; main fall from up to 60 min before onset; 6% reading noise | AAMOS-00 PEF is too sparse (a few readings a day) to time a check; sizes are assumptions (Tattersfield 1999 for the slow fall) |

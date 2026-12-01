@@ -1,5 +1,10 @@
 # System design (v0.2, Nov 19 2026)
 
+> **v0.5 update:** the team report replaced the finger prick with a Tasso+
+> upper-arm draw (histamine at 20 min, S1P at 45 min), added a peak-flow check
+> that gates the blood test, and moved to a research watch with continuous
+> SpO2. See the v0.5 section of `decisions.md`. The text below is the v0.2 design.
+
 The device is a wrist wearable plus a portable finger-prick blood test. The
 watch runs all the time and decides **when** a test is worth taking; the blood
 test **confirms** the attack and **grades** its severity. The goal is

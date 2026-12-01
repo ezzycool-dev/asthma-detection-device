@@ -37,7 +37,7 @@ def test_spo2_falls_with_severe_attack_and_is_sparse(cfg, watch_user, episodes):
     calm = g.loc[g["t"].between(severe - 600, severe - 300), "spo2_true"].mean()
     during = g.loc[g["t"].between(severe + 20, severe + 60), "spo2_true"].mean()
     assert calm - during > 3
-    assert g["spo2"].notna().mean() < 0.05          # background readings are rare
+    assert g["spo2"].notna().mean() <= 0.2          # v0.5: at most one stored reading per 5 min
     assert "wheeze" not in g.columns
 
 

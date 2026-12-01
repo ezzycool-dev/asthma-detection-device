@@ -153,12 +153,34 @@ def build(grid: pd.DataFrame, bases: list[tuple[str, pd.DataFrame]], cfg: dict,
 
     # For the app simulator only (not model inputs)
     feats["app_spo2_base"] = g["spo2_base"]
+    feats["app_team_rule"] = team_rule(feats, g)
     ex = cfg["prompts"]["exercise_flag_window_min"]
     feats["app_exercise_recent"] = active.rolling(ex, min_periods=1).max()
     out = pd.DataFrame(feats)
     num = out.columns.difference(["user_key", "t"])
     out[num] = out[num].astype("float32")
     return out
+
+
+def team_rule(feats: dict, g: pd.DataFrame, z: float = 2.0, block: int = 5) -> np.ndarray:
+    """The team report's fixed detection rule (v0.5 comparator), 1 = prompt.
+
+    HR AND RR both above +2 z in two back-to-back 5-min block means, OR SpO2
+    below -2 z. The HR part is paused for 30 min after a reliever puff
+    (salbutamol raises heart rate on its own); `puff_pause` comes from the
+    AAMOS smart-inhaler log. Puffs are NOT given to the ML models: the attack
+    labels are built from the same puffs, so they would leak the answer.
+    """
+    def two_blocks(x):
+        m = pd.Series(x).rolling(block, min_periods=3).mean()
+        return np.array((m > z) & (m.shift(block) > z), dtype=bool)
+
+    hr = two_blocks(feats["hr_z"])
+    if "puff_pause" in g:
+        hr &= g["puff_pause"].to_numpy() == 0
+    rr = two_blocks(feats["rr_z"])
+    spo2 = (pd.Series(feats["spo2_z"]) < -z).to_numpy()
+    return ((hr & rr) | spo2).astype(float)
 
 
 GROUPS = {
