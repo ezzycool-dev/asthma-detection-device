@@ -23,7 +23,8 @@ def describe(feature: str, value: float) -> str:
             return "it is night-time"
         if feature == "ctx_min_since_active":
             return "vitals have not settled since you stopped moving" if value < 60 else "you have been resting"
-        return feature.replace("_", " ")
+        extra = _day_env_night(feature, value)
+        return extra or feature.replace("_", " ")
     if kind == "z":
         return f"{name} is {value:+.1f} spreads from your normal"
     if kind == "pct":
@@ -57,6 +58,40 @@ def describe(feature: str, value: float) -> str:
             return f"{what} is {value:+.2f} above your calm level"
         return f"blood test {kind.replace('_', ' ')}"
     return f"{name} ({kind.replace('_', ' ')})"
+
+
+POLLEN_WORD = {1: "low", 2: "moderate", 3: "high", 4: "very high"}
+ENV_WORD = {"pollen_max": "pollen", "grass_pollen": "grass pollen", "tree_pollen": "tree pollen",
+            "weed_pollen": "weed pollen", "aqi": "air quality index", "pm2_5": "fine particles (PM2.5)",
+            "pm10": "particles (PM10)", "o3": "ozone", "no2": "nitrogen dioxide", "so2": "sulphur dioxide",
+            "co": "carbon monoxide", "temperature": "temperature", "humidity": "humidity",
+            "pressure": "air pressure", "wind_speed": "wind"}
+
+
+def _day_env_night(feature: str, value: float) -> str | None:
+    """Plain words for the v0.6 day-scale, environment and overnight features."""
+    if feature.startswith("env_"):
+        base = feature[4:]
+        suffix = ""
+        for sfx, words in (("_d1", " changed since yesterday"), ("_m3", " over the last 3 days")):
+            if base.endswith(sfx):
+                base, suffix = base[: -len(sfx)], words
+        name = ENV_WORD.get(base, base.replace("_", " "))
+        if "pollen" in base and not suffix and value == value:
+            return f"{name} is {POLLEN_WORD.get(int(round(value)), 'raised')} today"
+        return f"{name}{suffix or ' is unusual today'}"
+    day = {"day_hr_z24": "heart rate has been above your normal over the last 24 h",
+           "day_hr_z6": "heart rate has been above your normal over the last 6 h",
+           "day_hr_z24_trend": "your 24-h heart rate is higher than the day before",
+           "day_steps24_rel": "you have been less active than usual today",
+           "day_active24_rel": "you have been less active than usual today",
+           "day_asleep24_rel": "your sleep was different from usual",
+           "night_hr_z": "last night's sleeping heart rate was above your normal",
+           "night_hr_p25_z": "last night's lowest heart rate was above your normal",
+           "night_rr_z": "last night's breathing rate was above your normal",
+           "night_hr_trend3": "sleeping heart rate has risen over 3 nights",
+           "night_age_h": "the overnight reading is recent"}
+    return day.get(feature)
 
 
 def why_now(contrib_row: pd.Series, feature_row: pd.Series, k: int = 3) -> list[str]:

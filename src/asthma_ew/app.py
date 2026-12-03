@@ -58,6 +58,7 @@ class Timeline:
     spo2_true: np.ndarray         # hidden; read by on-demand readings
     spo2_prev: np.ndarray = None  # the background reading before the latest one
     pef: np.ndarray = None        # hidden peak flow (share of personal best); read by PEF checks
+    baseline_draws: np.ndarray = None   # times of scheduled baseline blood draws (count toward the cap)
     blood: dict = field(default_factory=dict)   # p_y_60, p_sev_moderate, p_sev_severe, p_wave per row
 
 
@@ -131,6 +132,16 @@ def simulate(tl: Timeline, cfg: dict, thr_high: float, thr_confirm: float, answe
         cool = at + cooldown
         return at
 
+    base_t = np.asarray(tl.baseline_draws if tl.baseline_draws is not None else [], dtype=float)
+
+    def blood_allowed(at):
+        gap = bt.get("min_days_between", 0) * 1440
+        cap = bt.get("max_per_year", np.inf)
+        drawn = np.concatenate([base_t, np.asarray(res.blood_tests, dtype=float)])
+        if len(drawn) and np.any((drawn > at - gap) & (drawn <= at)):
+            return False
+        return np.sum((drawn > at - 365 * 1440) & (drawn <= at)) < cap
+
     def alert(at, kind, g):
         nonlocal cool
         res.alerts.append({"t": at, "kind": kind, "grade": g})
@@ -166,7 +177,15 @@ def simulate(tl: Timeline, cfg: dict, thr_high: float, thr_confirm: float, answe
                 alert(done, "pef", 2)
                 return done
             start = done                      # yellow: blood test straight after the PEF check
-        # ---- blood test
+        # ---- blood test (v0.6: at most one a month and max_per_year, baseline draws included)
+        if not blood_allowed(start):
+            if zone == "yellow":                 # no blood test left this month: the zone decides
+                res.prompts.append({"t": t_prompt, "kind": kind, "outcome": "yellow"})
+                alert(start, "pef", 2)
+                return start
+            res.prompts.append({"t": t_prompt, "kind": kind, "outcome": "no_blood"})
+            quiet = start + pr["quiet_after_normal_min"]
+            return start
         if rng.random() < bt["failure_rate"]:
             res.prompts.append({"t": t_prompt, "kind": kind, "outcome": "device_failure"})
             if bt["reprompt_after_failure"] < 1:
@@ -192,6 +211,8 @@ def simulate(tl: Timeline, cfg: dict, thr_high: float, thr_confirm: float, answe
             if zone == "yellow":
                 g = max(g, 2)
             alert(result_t, "confirmed", g)
+            if not bt.get("second_wave_test", True):
+                return result_t
             second = result_t + rng.uniform(*pr["second_test_after_high_min"])
             return take_test(second, "second", j, allow_retest=False)
         res.prompts.append({"t": t_prompt, "kind": kind, "outcome": "normal"})
@@ -247,34 +268,45 @@ def simulate(tl: Timeline, cfg: dict, thr_high: float, thr_confirm: float, answe
     return res
 
 
-def score(res: Result, t: np.ndarray, onsets: np.ndarray, severity: np.ndarray, cfg: dict) -> dict:
-    """Event-level results for one person (what the user would experience)."""
+def score(res: Result, t: np.ndarray, onsets: np.ndarray, severity: np.ndarray, cfg: dict,
+          worn_attack: np.ndarray | None = None) -> dict:
+    """Event-level results for one person (what the user would experience).
+
+    v0.6: an attack is caught by an attack alert 30 min to 24 h before onset
+    (alerts.catch_window_min); an alert is false if no attack starts from 1 h
+    before to 24 h after it. `worn_attack` marks attacks with the watch on for
+    at least half of the 24 h before them (the team's "on worn days").
+    """
     al = cfg["alerts"]
     before, after = al["false_alert_window_min"]
+    c_lo, c_hi = al.get("catch_window_min", [0, 360])
     a_t = np.array([a["t"] for a in res.alerts if a["kind"] != "late"])
     a_g = np.array([a["grade"] for a in res.alerts if a["kind"] != "late"])
     a_k = [a["kind"] for a in res.alerts if a["kind"] != "late"]
-    caught6 = caught1 = lead15 = 0
+    worn_attack = np.ones(len(onsets), bool) if worn_attack is None else np.asarray(worn_attack, bool)
+    caught = caught1 = lead_ok = caught_w = 0
     leads, grades = [], []
     kinds = {"confirmed": 0, "urgent": 0, "watch": 0, "pef": 0, "spo2": 0}
-    for o, s in zip(onsets, severity):
-        m = (a_t >= o - 360) & (a_t < o) if len(a_t) else np.zeros(0, bool)
+    for o, s, wa in zip(onsets, severity, worn_attack):
+        m = (a_t >= o - c_hi) & (a_t <= o - c_lo) if len(a_t) else np.zeros(0, bool)
         if m.any():
-            caught6 += 1
+            caught += 1
+            caught_w += bool(wa)
             first = np.flatnonzero(m)[np.argmin(a_t[m])]
             lead = o - a_t[first]
             leads.append(lead)
-            lead15 += lead >= al["lead_time_target_min"]
+            lead_ok += lead >= al["lead_time_target_min"]
             caught1 += lead <= 60
             grades.append((int(s), int(a_g[first])))
-            kinds[a_k[first]] += 1
+            kinds[a_k[first]] = kinds.get(a_k[first], 0) + 1
     false = sum(not np.any((onsets >= a - before) & (onsets <= a + after)) for a in a_t)
     p_t = np.array([q["t"] for q in res.prompts if q["kind"] in ("risk", "morning")])
     non_attack = sum(not np.any((onsets >= x - before) & (onsets <= x + after)) for x in p_t)
     outcomes = [q["outcome"] for q in res.prompts]
     days = len(t) * cfg["targets"]["quiet_subsample_every"] / 1440
     return {
-        "n_attacks": len(onsets), "caught_6h": caught6, "caught_1h": caught1, "lead_ge_15": lead15,
+        "n_attacks": len(onsets), "caught": caught, "caught_1h": caught1, "lead_ok": lead_ok,
+        "n_worn_attacks": int(worn_attack.sum()), "caught_worn": caught_w,
         "leads": leads, "grades": grades, "first_alert_kind": kinds,
         "n_alerts": len(a_t), "false_alerts": int(false), "days": days,
         "prompts": int(len(p_t)), "non_attack_prompts": int(non_attack),

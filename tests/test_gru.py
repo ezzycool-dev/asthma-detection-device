@@ -21,7 +21,7 @@ def _frame(n=400, onset=1500):
     df["spo2_age"] = 30.0
     tto = np.where(t < onset, onset - t, np.inf)
     df["time_to_onset"] = tto
-    for h in (15, 60, 360):
+    for h in (15, 60, 360, 1440):
         df[f"y_{h}"] = ((tto > 0) & (tto <= h)).astype(int)
     return df
 
@@ -40,7 +40,7 @@ def test_fit_and_predict_shapes():
     cfg = {"seed": 0, "targets": {"near_attack_min": 360}, "gru": {"epochs": 1, "window_steps": 12}}
     m = WatchGRU(cfg).fit([_frame(), _frame(onset=900)])
     p = m.predict(_frame())
-    assert list(p.columns) == ["p_y_15", "p_y_60", "p_y_360"]
+    assert list(p.columns) == ["p_y_15", "p_y_60", "p_y_360", "p_y_1440"]
     assert len(p) == 400 and p.to_numpy().min() >= 0 and p.to_numpy().max() <= 1
 
 

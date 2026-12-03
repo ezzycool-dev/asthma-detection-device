@@ -93,3 +93,19 @@ the code in line with it. Each row is a config value in `configs/default.yaml`.
 | Reliever puffs | Pause the HR part of the team rule for 30 min after a salbutamol puff (AAMOS smart-inhaler log, hour + 30 min) | Salbutamol raises heart rate on its own. Puffs are NOT an ML input: the attack labels are built from the same puffs, so they would leak the answer |
 | Team rule (comparator) | HR and RR both > +2 z in two back-to-back 5-min block means, or SpO2 < -2 z | The report's detection rule, run as its own system (alone, and + PEF + blood test) |
 | Simulated PEF | Usual 85-95% of best; daily noise; slow fall over 3 days before attacks (up to 6%); early-phase dip after the exposure for late responses; main fall from up to 60 min before onset; 6% reading noise | AAMOS-00 PEF is too sparse (a few readings a day) to time a check; sizes are assumptions (Tattersfield 1999 for the slow fall) |
+
+## v0.6: team decisions of Dec 2 (GINA labels, physiology first, one blood test a month)
+
+| Decision | Choice | Why |
+| --- | --- | --- |
+| Attack definition | GINA 2025: a worsening in symptoms and lung function vs usual. Moderate = a change in treatment (rescue use well above usual, more preventer, an oral-steroid course) or peak flow under 80% of best on a day with symptoms or reliever use; severe = ER visit or hospital stay, or peak flow at or below 50% of best | GINA Summary Guide 2025, p6, p33 and Fig 9 (p36). Everyday symptoms eased by usual reliever use are not an exacerbation, so v0.5's "mild" level is gone. Oral steroids move from severe to moderate (GINA Fig 9) |
+| What labels never use | The watch's own HR, RR or SpO2 | GINA's severe cut-offs include pulse > 120 and RR > 30; labels built from them would let the model score itself by re-reading its inputs |
+| Warning window | An attack counts as caught by an alert 30 min to 24 h before onset; an alert is false if no attack starts in the 24 h after it | Team target: day-ahead warning with at least 30 min notice |
+| Worn attacks | Also report the catch rate for attacks with the watch on for at least half of the 24 h before them | Team target is stated "on worn days"; no model can warn from no data |
+| Blood tests | At most one a month and 12 a year, the onboarding draw and the 90-day baseline refreshes included; no extra draw after an alert | Cost; the blood model is a background check, physiology leads |
+| No blood test left | A yellow peak flow alerts on its own (grade 2) | The action plan already treats yellow as "act now" |
+| Strip volume | The Tasso+ sample is large enough to read each marker twice; the reader averages them (noise / sqrt 2) | Team: the strip takes more blood than a finger strip. Volume still to confirm |
+| Peak-flow meter | Bluetooth: readings log themselves (no typing errors) | Team |
+| New watch-model inputs | Day-scale physiology (24-h HR level and trend, steps / active / sleep vs the person's previous 14 days) and the day's pollen, air quality and weather from AAMOS-00 | Real data, not label-derived; pollen and pollution are GINA-listed triggers (p6) |
+| Profile features | Dropped from the watch model | With 19 training people they let the trees memorise people; leave-one-person-out AUROC rose without them |
+| Second-wave blood test | Off | Cost (see blood tests) |

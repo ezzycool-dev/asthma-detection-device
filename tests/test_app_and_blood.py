@@ -20,7 +20,9 @@ def _timeline(n_days=2, asleep=None, spo2=97.0, p=None, confirm=0.0):
 
 
 def _quiet_cfg(cfg):
-    cfg = {**cfg, "blood_test": {**cfg["blood_test"], "failure_rate": 0.0}}
+    # mechanics tests: no failures, no monthly blood cap, second-wave test on
+    cfg = {**cfg, "blood_test": {**cfg["blood_test"], "failure_rate": 0.0, "min_days_between": 0,
+                                 "max_per_year": 10 ** 6, "second_wave_test": True}}
     return cfg
 
 
@@ -99,7 +101,7 @@ def test_score_counts_caught_false_and_grades(cfg):
                          {"t": 2500.0, "kind": "confirmed", "grade": 1}],
                  prompts=[{"t": 950.0, "kind": "risk", "outcome": "high"}])
     s = score(res, np.arange(0, 3000, 5, dtype=float), np.array([1000.0]), np.array([3]), cfg)
-    assert s["caught_6h"] == 1 and s["lead_ge_15"] == 1 and s["leads"] == [30.0]
+    assert s["caught"] == 1 and s["lead_ok"] == 1 and s["leads"] == [30.0]
     assert s["false_alerts"] == 1 and s["grades"] == [(3, 2)] and s["non_attack_prompts"] == 0
 
 
@@ -197,3 +199,31 @@ def test_team_rule_needs_two_blocks_and_pauses_hr_after_puff():
     assert out[:18].sum() == 0 and out[-1] == 1     # needs two 5-min block means above +2
     paused = team_rule(feats, pd.DataFrame({"puff_pause": np.ones(n)}))
     assert paused.sum() == 0
+
+
+# ------------------------------------------------------------------ v0.6 --
+
+def test_blood_tests_capped_at_one_a_month(cfg):
+    c = {**cfg, "blood_test": {**cfg["blood_test"], "failure_rate": 0.0}}
+    tl = _timeline()
+    tl.p[(tl.t >= 600) & (tl.t < 1400)] = 0.6      # high for hours, blood normal each time
+    res = simulate(tl, c, 0.5, 0.5, 1.0, np.random.default_rng(0))
+    assert len(res.blood_tests) == 1                # later prompts the same month get no draw
+
+
+def test_baseline_draw_counts_toward_the_monthly_cap(cfg):
+    c = {**cfg, "blood_test": {**cfg["blood_test"], "failure_rate": 0.0}}
+    tl = _timeline()
+    tl.baseline_draws = np.array([100.0])
+    tl.p[(tl.t >= 600) & (tl.t < 700)] = 0.9
+    res = simulate(tl, c, 0.5, 0.5, 1.0, np.random.default_rng(0))
+    assert res.blood_tests == []
+
+
+def test_yellow_zone_alerts_from_peak_flow_when_no_blood_test_is_left(cfg):
+    c = {**cfg, "blood_test": {**cfg["blood_test"], "failure_rate": 0.0},
+         "peak_flow": {**cfg["peak_flow"], "read_cv": 0.0}}
+    tl = _pef_timeline(0.65)
+    tl.baseline_draws = np.array([100.0])
+    res = simulate(tl, c, 0.5, 0.5, 1.0, np.random.default_rng(0))
+    assert res.blood_tests == [] and res.alerts[0]["kind"] == "pef" and res.alerts[0]["grade"] == 2

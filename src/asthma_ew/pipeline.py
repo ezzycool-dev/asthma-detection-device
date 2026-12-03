@@ -81,6 +81,7 @@ def prepare(cfg: dict, raw_dir: str, users: list[int] | None = None, log=print) 
     evidence = labels.daily_evidence(tables, cfg)
     episodes = labels.build_episodes(evidence, cfg)
     patients = tables["patient"].set_index("user_key")
+    pef_best = labels.personal_best_pef(tables.get("peakflow", pd.DataFrame(columns=["user_key", "date", "pef_max"])), tables["patient"])
     f = cfg["features"]
     lod = cfg["blood_test"]["histamine_lod_stress_ng_ml"]
 
@@ -97,6 +98,16 @@ def prepare(cfg: dict, raw_dir: str, users: list[int] | None = None, log=print) 
                  ("is_night", baseline.compute(grid, eps, ["spo2", *f["continuous_signals"]], cfg, key="is_night"))]
         prof_feats = features.profile_features(patients.loc[uid]) if uid in patients.index else {}
         feats = features.build(grid, bases, cfg, prof_feats)
+        if cfg["features"].get("environment", True) and "environment" in tables:
+            env = tables["environment"]
+            ef = features.env_features(env[env["user_key"] == uid], feats["t"].to_numpy())
+            if ef:
+                feats = pd.concat([feats, pd.DataFrame(ef, index=feats.index)], axis=1)
+        if "peakflow" in tables:
+            pk = tables["peakflow"]
+            pf_f = features.pef_features(pk[pk["user_key"] == uid], float(pef_best.get(uid, np.nan)), feats["t"].to_numpy())
+            if pf_f:
+                feats = pd.concat([feats, pd.DataFrame(pf_f, index=feats.index)], axis=1)
         rows = dataset.add_targets(feats, eps, cfg)
         hidden = {
             "t0": int(grid["t"].iloc[0]),
@@ -135,7 +146,8 @@ def worn(df: pd.DataFrame) -> np.ndarray:
     return df["hr_value"].notna().to_numpy()
 
 
-def timeline(d: UserData, p: np.ndarray, blood_p: dict | None, needs_watch: bool = True) -> Timeline:
+def timeline(d: UserData, p: np.ndarray, blood_p: dict | None, needs_watch: bool = True,
+             answer: float = 0.7) -> Timeline:
     """App inputs for one person. When the watch is off the risk is treated as missing (no
     prompt, no urgent alert), as in the design's "worn and signal good?" check."""
     r = d.test
@@ -150,6 +162,7 @@ def timeline(d: UserData, p: np.ndarray, blood_p: dict | None, needs_watch: bool
         spo2_prev=((r["spo2_value"] - r["spo2_change"]).to_numpy(dtype=float) if "spo2_change" in r else None),
         pef=d.hidden["pef_true"][idx] if "pef_true" in d.hidden else None,
         blood=blood_p or {},
+        baseline_draws=(d.calm[answer]["t"].to_numpy(dtype=float) if answer in d.calm else None),
     )
 
 
@@ -157,7 +170,19 @@ def run_person(tl: Timeline, d: UserData, cfg: dict, thr: tuple, answer: float, 
     rng = np.random.default_rng([cfg["seed"], int(d.user_key), tag])
     res = simulate(tl, cfg, thr[0], thr[1], answer, rng, mode)
     eps = d.episodes.sort_values("onset_t")
-    return score(res, tl.t, eps["onset_t"].to_numpy(dtype=float), eps["severity"].to_numpy(), cfg)
+    ons = eps["onset_t"].to_numpy(dtype=float)
+    return score(res, tl.t, ons, eps["severity"].to_numpy(), cfg, worn_attacks(d, ons, cfg))
+
+
+def worn_attacks(d: UserData, onsets: np.ndarray, cfg: dict) -> np.ndarray:
+    """Attacks with the watch on for at least half of the 24 h before them."""
+    t, w = d.test["t"].to_numpy(), worn(d.test)
+    share = cfg["alerts"].get("worn_share_for_worn_attack", 0.5)
+    out = []
+    for o in onsets:
+        m = (t >= o - 1440) & (t < o)
+        out.append(bool(m.any() and w[m].mean() >= share))
+    return np.array(out, dtype=bool)
 
 
 def _rate(scores: list[dict], num: str, per_days: float) -> float:
@@ -315,7 +340,7 @@ def run_lopo(cfg: dict, data: dict[int, UserData], log=print) -> dict:
                        "p": float(wp.loc[j, f"p_{head}"]), "reasons": why_now(contrib, r.loc[j])}
         main = [s for s in scores if s["user"] == u and s["system"] == MAIN
                 and s["answer_rate"] == main_a and s["limits"] == limit_name(main_lim)][0]
-        log(f"  fold {i}/{len(users)} (test user {u}): {main['caught_6h']}/{main['n_attacks']} attacks caught, "
+        log(f"  fold {i}/{len(users)} (test user {u}): {main['caught']}/{main['n_attacks']} attacks caught ({main['caught_worn']}/{main['n_worn_attacks']} worn), "
             f"{main['false_alerts']} false alerts, {main['prompts']} prompts in {main['days']:.0f} days")
 
     return {"scores": scores, "watch_preds": pd.concat(watch_preds, ignore_index=True),
@@ -332,9 +357,11 @@ def _system_row(group: list[dict]) -> dict:
     prompted = sum(s["tests_taken"] + s["tests_missed"] for s in group)
     return {
         "attacks": n,
-        "caught_6h": sum(s["caught_6h"] for s in group) / n if n else np.nan,
+        "caught": sum(s["caught"] for s in group) / n if n else np.nan,
+        "caught_worn": (sum(s["caught_worn"] for s in group) / nw) if (nw := sum(s["n_worn_attacks"] for s in group)) else np.nan,
+        "worn_attacks": sum(s["n_worn_attacks"] for s in group),
         "caught_1h": sum(s["caught_1h"] for s in group) / n if n else np.nan,
-        "lead_ge_15": sum(s["lead_ge_15"] for s in group) / n if n else np.nan,
+        "lead_ok": sum(s["lead_ok"] for s in group) / n if n else np.nan,
         "median_lead_min": float(np.median(leads)) if leads else np.nan,
         "false_alerts_per_week": _rate(group, "false_alerts", 7),
         "prompts_per_day": _rate(group, "prompts", 1),
@@ -390,5 +417,8 @@ def summarize(cfg: dict, data: dict[int, UserData], res: dict) -> dict:
     return {"systems": systems, "main_limits": limit_name(cfg["alerts"]["limits"]), "model_level": model_level, "per_user_auroc": per_user, "per_user_auroc_gru": per_user_gru,
             "n_users": len(data), "n_episodes": int(sum(len(d.episodes) for d in data.values())),
             "late_share": float(np.mean([k == "late" for k in kinds])) if kinds else np.nan,
+            "baseline_draws_per_year": float(
+                sum(len(d.calm[cfg["adherence"]["answer_rate"]]) for d in data.values())
+                / max(sum(len(d.hidden["hist_true"]) for d in data.values()) / 1440, 1) * 365),
             "watch_worn_last_hour_share": float(np.mean(worn)) if worn else np.nan,
             "thresholds": res["thresholds"], "example_explanation": res["example"]}

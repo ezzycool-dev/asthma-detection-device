@@ -51,7 +51,7 @@ for u in users:
     for lim in lims:
         thr = tune([(timeline(data[v], p[v], bp[v]), data[v]) for v in calib], cfg, "system", lim)
         r = run_person(timeline(data[u], p[u], bp[u]), data[u], cfg, thr, ans, "system", 2)
-        scores.append({"user": int(u), "limits": limit_name(lim), "caught": r["caught_6h"],
+        scores.append({"user": int(u), "limits": limit_name(lim), "caught": r["caught"],
                        "n": r["n_attacks"], "false_alerts": r["false_alerts"], "prompts": r["prompts"], "days": r["days"]})
     r = data[u].test
     w = worn(r)

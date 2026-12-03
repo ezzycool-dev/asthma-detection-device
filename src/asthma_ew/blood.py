@@ -8,7 +8,9 @@ started, plus the device's remaining measurement noise.
 Calm baseline
   v0.5: the daily calm test is OFF by default (calm_test.per_day: 0), because
   the team limits blood tests to the ones a yellow peak-flow zone calls for
-  (~12 a year). The baseline is then the population value. With per_day: 1
+  (~12 a year). v0.5.1: three baseline draws at onboarding (days 0, 3, 6)
+  and one refresh every 90 days give a personal baseline (blended with the
+  population value until there are 3). With per_day: 1
   it works as in v0.4: once a day at a fixed time (10:00) the user is asked for a calm test. The
   blood baseline is the median of the last 14 calm tests (histamine follows a
   24-hour cycle, so the time is fixed). Calm tests are skipped while asleep,
@@ -41,12 +43,34 @@ def calm_tests(hidden: dict, episodes: pd.DataFrame, cfg: dict, rng: np.random.G
                answer_rate: float) -> pd.DataFrame:
     """Simulated daily calm tests for one person: columns t, hist, s1p."""
     c, bt = cfg["calm_test"], cfg["blood_test"]
-    if not c.get("per_day", 1):     # v0.5: no daily calm test
-        return pd.DataFrame({"t": np.zeros(0), "hist": np.zeros(0), "s1p": np.zeros(0)})
     t0, n = hidden["t0"], len(hidden["hist_true"])
     days = np.arange(t0 // 1440, (t0 + n) // 1440 + 1)
-    times = days * 1440 + c["minute_of_day"]
-    times = times[(times >= t0) & (times < t0 + n)]
+    if not c.get("per_day", 1):
+        # v0.5.1: no daily calm test; a few scheduled baseline draws instead
+        # (onboarding days, then a refresh every N days). A draw that can't be
+        # taken (asleep, after exercise, during an attack) moves to the next day.
+        plan = list(c.get("onboarding_days", []))
+        every = c.get("refresh_every_days")
+        if every:
+            plan += list(range(every, len(days), every))
+        if not plan:
+            return pd.DataFrame({"t": np.zeros(0), "hist": np.zeros(0), "s1p": np.zeros(0)})
+        picked = []
+        for d in plan:
+            for k in range(c.get("retry_days", 3)):
+                tt = (days[0] + d + k) * 1440 + c["minute_of_day"]
+                if not (t0 <= tt < t0 + n):
+                    break
+                i = int(tt - t0)
+                busy = any(e["onset_t"] <= tt < e["onset_t"] + cfg["targets"]["exclude_after_onset_min"]
+                           for _, e in episodes.iterrows())
+                if hidden["asleep"][i] == 0 and hidden["exercise_recent"][i] == 0 and not busy:
+                    picked.append(tt)
+                    break
+        times = np.array(sorted(set(picked)), dtype=float)
+    else:
+        times = days * 1440 + c["minute_of_day"]
+        times = times[(times >= t0) & (times < t0 + n)]
     idx = (times - t0).astype(int)
     ok = (hidden["asleep"][idx] == 0) & (hidden["exercise_recent"][idx] == 0)
     for _, e in episodes.iterrows():
@@ -129,7 +153,7 @@ def blood_frame(watch_rows: pd.DataFrame, hist: np.ndarray, s1p: np.ndarray, bas
 def measure(hidden: dict, t: np.ndarray, cfg: dict, rng: np.random.Generator) -> tuple[np.ndarray, np.ndarray]:
     """Device readings for tests started at times t."""
     idx = (np.asarray(t) - hidden["t0"]).astype(int)
-    cv = cfg["blood_test"]["measurement_cv"]
+    cv = cfg["blood_test"]["measurement_cv"] / np.sqrt(cfg["blood_test"].get("replicates", 1))
     h = hidden["hist_true"][idx] * (1 + rng.normal(0, cv, len(idx)))
     s = hidden["s1p_true"][idx] * (1 + rng.normal(0, cv, len(idx)))
     return h, s

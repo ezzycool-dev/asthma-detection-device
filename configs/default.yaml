@@ -14,7 +14,9 @@ grid:
   min_quality: 0.7                   # minutes below this are not used for baselines
 
 labels:
-  pef_moderate_pct: 80               # peak flow below 80% of personal best = moderate (action-plan yellow zone)
+  scheme: gina                       # v0.6: GINA 2025 (Summary Guide p33, Fig 9); "ats_ers" = v0.5 labels
+  pef_moderate_pct: 80               # peak flow below 80% of personal best = lung function worse than usual
+  pef_severe_pct: 50                 # GINA Fig 9: PEF <= 50% of best = severe
   inhaler_increase_factor: 2.0       # "increased" rescue use = more than 2x the usual daily puffs ...
   inhaler_increase_floor: 2          # ... and at least usual + 2 puffs
   usual_window_days: 14              # usual puffs = median of the previous 14 days
@@ -45,7 +47,12 @@ blood_test:
   histamine_delay_min: 20            # v0.5: histamine result 20 min after the draw
   only_after_pef: yellow             # v0.5: blood test only when the peak-flow check is in the yellow zone
   start_delay_min: [2, 20]           # default: prompt -> user starts the test
-  measurement_cv: 0.08               # device-level noise after its own averaging
+  measurement_cv: 0.08               # noise of one reading
+  replicates: 2                      # v0.6: the Tasso+ sample holds enough blood to read each marker twice;
+                                     # the reader averages them (noise / sqrt(2)). Team to confirm the volume.
+  min_days_between: 30               # v0.6: at most one blood test a month (team decision)
+  max_per_year: 12                   # v0.6: hard cap, baseline draws included
+  second_wave_test: false            # v0.6: no extra draw after an alert (cost)
   histamine_lod_ng_ml: null          # default: device resolves resting levels
   histamine_lod_stress_ng_ml: 1.0    # stress test (strip-test limit of detection)
   failure_rate: 0.05                 # default: test started, no values returned
@@ -73,7 +80,10 @@ peak_flow:                           # v0.5: PEF/FEV1 check after every prompt (
   reliever_pause_min: 30             # rule comparator ignores HR for 30 min after a reliever puff
 
 calm_test:
-  per_day: 0                         # v0.5: no daily calm test (v0.4: 1); blood baseline = population values
+  per_day: 0                         # v0.5: no daily calm test (v0.4: 1)
+  onboarding_days: [0]               # v0.6: one baseline Tasso draw at onboarding ...
+  refresh_every_days: 90             # ... plus one every 90 days (~4 a year, inside the 12/year cap)
+  retry_days: 3                      # a draw that can't be taken moves to the next day
   minute_of_day: 600                 # 10:00, same time every day (histamine has a daily rhythm)
   baseline_tests: 14                 # blood baseline = median of the last 14 calm tests
   min_tests: 3                       # fewer than this -> blend with the population value
@@ -185,7 +195,7 @@ features:
   population_high: {hr: 100, rr: 22, histamine: 0.5, s1p: 1.4}
 
 targets:
-  windows_min: [15, 60, 360]
+  windows_min: [15, 60, 360, 1440]  # v0.6: + 24 h (day-ahead warning)
   exclude_after_onset_min: 360       # minutes after onset not used as training examples
   quiet_subsample_every: 5           # keep every 5th minute far from attacks (speed)
   near_attack_min: 360               # keep every minute this close before an onset
@@ -222,13 +232,15 @@ alerts:
     non_attack_prompts_per_day: 1.0  # prompts not followed by an attack within 6 h (while learning)
     false_attack_alerts_per_week: 1.0
   looser_limits:                     # also scored, to show the trade-off
-    - {non_attack_prompts_per_day: 3.0, false_attack_alerts_per_week: 7.0}
-    - {non_attack_prompts_per_day: 4.0, false_attack_alerts_per_week: 7.0}
+    - {non_attack_prompts_per_day: 3.0, false_attack_alerts_per_week: 1.0}   # v0.6: more checks, same alert limit
+    - {non_attack_prompts_per_day: 3.0, false_attack_alerts_per_week: 3.0}
     - {non_attack_prompts_per_day: 5.0, false_attack_alerts_per_week: 7.0}
-  false_alert_window_min: [60, 360]  # an alert is false if no onset from 60 min before to 6 h after
+  false_alert_window_min: [60, 1440] # v0.6: an alert is false if no onset from 60 min before to 24 h after
+  catch_window_min: [30, 1440]       # v0.6: an attack is caught by an alert 30 min to 24 h before onset
+  worn_share_for_worn_attack: 0.5    # "worn" attack = watch on for half of the 24 h before it
   severity_threshold: 0.5            # P(moderate+) / P(severe) needed to grade up
   wave_threshold: 0.5                # P(second wave) needed for a second-wave warning
-  lead_time_target_min: 15
+  lead_time_target_min: 30          # v0.6 target: at least 30 min warning
   cooldown_min: 30
   ems_countdown_s: [30, 60]
   calibration_share: 0.2             # share of training people kept back to tune thresholds

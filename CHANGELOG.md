@@ -1,5 +1,33 @@
 # Changelog
 
+## v0.6.0 (2026-12-03): GINA attack labels, day-ahead warnings, one blood test a month
+
+- Attack labels follow GINA 2025 (Summary Guide p6, p33, Fig 9): moderate =
+  worse than usual and a change in treatment (or peak flow under 80% of best
+  with symptoms); severe = ER / hospital or peak flow at or below 50%. The old
+  "mild" level is gone; oral steroids are moderate. Labels never use the
+  watch's own HR, RR or SpO2. 136 episodes with watch data (128 moderate, 8 severe).
+- Warnings count 30 min to 24 h ahead; alerts are false if no attack starts in
+  the 24 h after. New 24-h risk head (y_1440). Catch rate also reported for
+  attacks on worn days.
+- New watch-model inputs: day-scale physiology (24-h HR level and trend;
+  steps, active and sleep minutes vs the person's previous 14 days) and the
+  day's pollen, air quality and weather from AAMOS-00. Profile features
+  dropped (they let the trees memorise people). The GRU gets the same
+  day-scale and environment inputs.
+- Blood tests: at most one a month and 12 a year, baseline draws included
+  (onboarding + every 90 days); no second-wave draw. Two readings per marker
+  averaged (larger Tasso+ sample). With no test left, a yellow peak flow
+  alerts on its own.
+- Optional real peak-flow history features (`watch_pef` group) and two
+  experiment scripts: `scripts/quick_eval.py` (LightGBM-only LOPO, day-ahead
+  scoring) and `scripts/daily_eval.py` (one morning prediction per day).
+- Results: 21% of attacks warned at the team limits (28% on worn days), GRU
+  26% (35%); 55% (70% on worn days) at ~3.4 check prompts a day but ~4.6 false
+  alerts a week. Day-ahead AUROC about 0.6: the team's 85% target is not
+  reached on this data.
+- Plain-language "why now" reasons for overnight, day-scale and pollen inputs.
+
 ## v0.5.0 (2026-12-01): match the team report's device and flow
 
 - Peak-flow check after every prompt, action-plan zones vs personal best

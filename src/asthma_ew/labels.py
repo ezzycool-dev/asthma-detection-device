@@ -1,7 +1,15 @@
 """Step 1b: turn AAMOS-00 clinical events into attack episodes.
 
-Severity follows the ATS/ERS 2009 Task Force definitions, translated into
-AAMOS-00 columns:
+v0.6 default (labels.scheme: gina) follows GINA 2025 (see daily_evidence):
+  moderate - worse than usual AND a change in treatment (rescue use well above
+             usual, more preventer, an oral steroid course), or peak flow
+             below 80% of personal best on a day with symptoms or reliever use
+  severe   - ER visit or hospital stay, or peak flow <= 50% of personal best
+Labels never use the watch's own HR, RR or SpO2, so the model cannot score
+itself by re-reading its inputs.
+
+The v0.5 scheme (labels.scheme: ats_ers) follows the ATS/ERS 2009 Task Force
+definitions, translated into AAMOS-00 columns:
 
   mild     - asthma symptoms (day or night) AND rescue inhaler used,
              with no change in treatment
@@ -127,9 +135,24 @@ def daily_evidence(tables: dict[str, pd.DataFrame], cfg: dict) -> pd.DataFrame:
     ev["low_pef"] = ev["first_low_pef_hour"].notna().astype(int)
 
     used_rescue = (ev["puffs"] > 0) | (ev["relief_reported"] > 0)
-    moderate = (ev["inhaler_increase"] + ev["low_pef"] + ev["preventer_more"]) > 0
-    mild = (ev["symptoms"] > 0) & used_rescue
-    ev["severity"] = np.select([ev["severe"] > 0, moderate, mild], [3, 2, 1], default=0)
+    if lab.get("scheme", "ats_ers") == "gina":
+        # GINA 2025 (Summary Guide p6, p33, Fig 9): an exacerbation is a worsening
+        # in symptoms AND lung function vs usual. Moderate = needs a change in
+        # treatment; severe = urgent care to prevent hospitalisation or death, or
+        # PEF <= 50% of best. Everyday symptoms relieved by usual reliever use are
+        # not an exacerbation, so the old "mild" level is dropped. Extra oral
+        # steroids are a moderate treatment in GINA Fig 9 (v0.5 called them severe).
+        ev["oral_more"] = ev["severe_precision"].eq("week").astype(int)
+        urgent = ev["severe"].gt(0) & ~ev["severe_precision"].eq("week")
+        very_low = ev["min_pct_best"].le(lab["pef_severe_pct"]).fillna(False)
+        worse = (ev["symptoms"] > 0) | used_rescue
+        changed = (ev["inhaler_increase"] + ev["preventer_more"] + ev["oral_more"]) > 0
+        moderate = changed | (ev["low_pef"].astype(bool) & worse)
+        ev["severity"] = np.select([urgent | very_low, moderate], [3, 2], default=0)
+    else:
+        moderate = (ev["inhaler_increase"] + ev["low_pef"] + ev["preventer_more"]) > 0
+        mild = (ev["symptoms"] > 0) & used_rescue
+        ev["severity"] = np.select([ev["severe"] > 0, moderate, mild], [3, 2, 1], default=0)
 
     hours = ev[["first_puff_hour", "first_low_pef_hour"]].min(axis=1)
     ev["onset_hour"] = hours.fillna(lab["default_onset_hour"]).astype(int)
@@ -164,6 +187,7 @@ def build_episodes(evidence: pd.DataFrame, cfg: dict) -> pd.DataFrame:
         episode_id = new_episode.cumsum()
         for _, e in g.groupby(episode_id):
             first = e.iloc[0]
+            other = any(e[c].sum() > 0 for c in ("inhaler_increase", "preventer_more", "severe") if c in e)
             out.append(
                 {
                     "user_key": uid,
@@ -172,7 +196,8 @@ def build_episodes(evidence: pd.DataFrame, cfg: dict) -> pd.DataFrame:
                     "onset_t": int(first["date"]) * MIN_PER_DAY + int(first["onset_hour"]) * 60,
                     "severity": int(e["severity"].max()),
                     "onset_precision": first["onset_precision"],
+                    "non_pef_evidence": bool(other),
                 }
             )
-    cols = ["user_key", "start_day", "end_day", "onset_t", "severity", "onset_precision"]
+    cols = ["user_key", "start_day", "end_day", "onset_t", "severity", "onset_precision", "non_pef_evidence"]
     return pd.DataFrame(out, columns=cols)

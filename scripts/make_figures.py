@@ -40,7 +40,7 @@ def fig_prompts_vs_caught(runs: dict[str, dict], path: Path) -> None:
     """Left: caught vs prompts/day (blood-test systems). Right: caught vs false alerts (all systems)."""
     fig, (a1, a2) = plt.subplots(1, 2, figsize=(13, 5.4))
     lines = [  # (run, system, color, linestyle, marker, label)
-        ("with overnight", "Watch + PEF + blood test", BLUE, "-", "o", "LightGBM watch + PEF + blood test (v0.5)"),
+        ("with overnight", "Watch + PEF + blood test", BLUE, "-", "o", "LightGBM watch + PEF + blood test (v0.6)"),
         ("no overnight", "Watch + PEF + blood test", BLUE, "--", "s", "Same, no overnight signal"),
         ("with overnight", "GRU watch + PEF + blood test", GREEN, "-", "P", "GRU (neural network) watch + PEF + blood test"),
         ("with overnight", "Watch + PEF (no blood test)", ORANGE, "-", "^", "Watch + PEF, no blood test"),
@@ -59,23 +59,24 @@ def fig_prompts_vs_caught(runs: dict[str, dict], path: Path) -> None:
         d = d.sort_values("false_alerts_per_week")
         if d["prompts_per_day"].max() > 0:
             dd = d.sort_values("prompts_per_day")
-            a1.plot(dd["prompts_per_day"], 100 * dd["caught_6h"], ls=ls, marker=marker, color=color, lw=2, label=label)
-            for _, r in dd.iterrows():
-                a1.annotate(f"{100 * r['caught_6h']:.0f}%", (r["prompts_per_day"], 100 * r["caught_6h"]),
-                            textcoords="offset points", xytext=(5, -13), fontsize=8.5, color=color)
-        a2.plot(d["false_alerts_per_week"] / 7, 100 * d["caught_6h"], ls=ls, marker=marker, color=color, lw=2,
+            a1.plot(dd["prompts_per_day"], 100 * dd["caught"], ls=ls, marker=marker, color=color, lw=2, label=label)
+            for _, r in dd.head(1).iterrows():     # label the team-limit point only
+                a1.annotate(f"{100 * r['caught']:.0f}%", (r["prompts_per_day"], 100 * r["caught"]),
+                            textcoords="offset points", xytext={BLUE: (5, -14), ORANGE: (-34, 6), GREEN: (10, -14)}.get(color, (5, -13)),
+                            fontsize=8.5, color=color)
+        a2.plot(d["false_alerts_per_week"] / 7, 100 * d["caught"], ls=ls, marker=marker, color=color, lw=2,
                 label=label)
     a1.set_xlabel("Test prompts per day (average)")
-    a1.set_ylabel("Attacks caught (alert in 6 h before onset), %")
+    a1.set_ylabel("Attacks caught (alert 30 min to 24 h before), %")
     a1.set_title("Attacks caught vs prompts per day", fontsize=12)
     a1.legend(frameon=False, fontsize=9, loc="upper left")
-    a1.set_ylim(0, 60)
+    a1.set_ylim(0, 85)
     a2.set_xlabel("False attack alerts per day")
     a2.set_ylabel("Attacks caught, %")
     a2.set_title("Same results against false alarms (all designs)", fontsize=12)
     a2.legend(frameon=False, fontsize=9, loc="upper left").remove()
-    a2.set_ylim(0, 60)
-    fig.text(0.01, 0.01, NOTE + " Points: team limits, then 3, 4, 5 non-attack prompts/day.", fontsize=8, color="#555")
+    a2.set_ylim(0, 85)
+    fig.text(0.01, 0.01, NOTE + " First point = team limits.", fontsize=8, color="#555")
     fig.tight_layout(rect=(0, 0.03, 1, 1))
     fig.savefig(path, dpi=170)
     plt.close(fig)
@@ -154,7 +155,7 @@ def fig_attack_timeline(cfg: dict, data: dict, user: int, limits: dict, path: Pa
         ax.lines[-1].set_label(label)
     ax.axhline(0, color="#999", lw=0.8)
     ax.text(-3.0, 0.08, "this person's normal", color="#777", fontsize=8.5, va="bottom", ha="center")
-    ax.legend(frameon=False, loc="lower left", ncol=2, fontsize=10)
+    ax.legend(frameon=False, loc="upper left", ncol=2, fontsize=10)
     ax.set_ylabel("Change from normal\n(SDs, 30-min average)")
     ax.set_title("1  The watch: heart rate and breathing rate compared with this person's normal", loc="left",
                  fontsize=11.5, fontweight="bold")
@@ -174,7 +175,7 @@ def fig_attack_timeline(cfg: dict, data: dict, user: int, limits: dict, path: Pa
     ax.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{100 * v:g}%"))
     ax.text(-2.05, hi_thr * 0.8, "prompt threshold (high tier)", color=RED, fontsize=9, va="top", ha="right")
     ax.set_ylabel("Predicted risk of an\nattack within 1 h (log)")
-    ax.set_title("2  The watch model: predicted risk climbs about 100-fold over the last 3 hours", loc="left",
+    ax.set_title("2  The watch model: predicted risk within 1 h, with the prompt threshold", loc="left",
                  fontsize=11.5, fontweight="bold")
 
     # 3. app events, labelled directly
@@ -194,7 +195,8 @@ def fig_attack_timeline(cfg: dict, data: dict, user: int, limits: dict, path: Pa
     q_min = cfg["prompts"]["quiet_after_normal_min"]
     labelled = False
     for q in res.prompts:
-        retested = any(x["kind"] == "retest" and 0 < x["t"] - q["t"] <= 60 for x in res.prompts)
+        retested = any(x["kind"] == "retest" and 0 < x["t"] - q["t"] <= 60 for x in res.prompts) or any(
+            0 < x["t"] - q["t"] < 120 for x in res.prompts)                  # another check inside = no quiet span
         if q["outcome"] == "green" and lo <= q["t"] <= hi and not retested:
             qs = (q["t"] - o) / 60 + cfg["peak_flow"]["check_min"] / 60
             ax.axvspan(qs, qs + q_min / 60, ymin=0.3, ymax=0.6, color="#e8f3e3", zorder=0)
@@ -217,8 +219,8 @@ def fig_attack_timeline(cfg: dict, data: dict, user: int, limits: dict, path: Pa
     for a_ in axes:
         a_.axvline(ax_alert, color=RED, ls="--", lw=1.6, zorder=2)
         a_.axvline(0, color="#111", lw=1.6, zorder=2)
-    axes[1].text(ax_alert - 0.05, 0.55, f"Alert sent\n({sev}, {lead:.0f} min early)", color=RED, fontsize=9.5,
-                 fontweight="bold", ha="right", va="top")
+    axes[1].text(ax_alert + 0.08, 0.55, f"Alert sent\n({sev}, {lead:.0f} min early)", color=RED, fontsize=9.5,
+                 fontweight="bold", ha="left", va="top")
     axes[2].text(0.05, 0.95, "Attack\nstarts", color="#111", fontsize=9.5, fontweight="bold", ha="left", va="top")
     axes[2].set_xlim(-6, 0.5)
     axes[2].set_xticks(range(-6, 1))

@@ -28,9 +28,16 @@ def test_low_peak_flow_makes_moderate_and_earliest_event_sets_onset(cfg):
 
 
 def test_symptoms_plus_rescue_is_mild(cfg):
+    c = {**cfg, "labels": {**cfg["labels"], "scheme": "ats_ers"}}
     t = _tables([(1, 20, 9)], [], [(1, 20, "TRUE", "FALSE", "2", "1")], [])
-    ev = daily_evidence(t, cfg)
+    ev = daily_evidence(t, c)
     assert ev[ev["date"] == 20].iloc[0]["severity"] == 1
+
+
+def test_gina_everyday_symptoms_are_not_an_attack(cfg):
+    t = _tables([(1, 20, 9)], [], [(1, 20, "TRUE", "FALSE", "2", "1")], [])
+    ev = daily_evidence(t, cfg)                     # default scheme: GINA
+    assert ev[ev["date"] == 20].iloc[0]["severity"] == 0
 
 
 def test_er_visit_days_ago_is_severe_on_the_right_day(cfg):

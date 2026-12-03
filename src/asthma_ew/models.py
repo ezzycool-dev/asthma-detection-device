@@ -2,7 +2,7 @@
 
 TreeModel trains one gradient-boosted tree classifier (LightGBM) per output:
 
-  y_15, y_60, y_360        attack likelihood within 15 / 60 / 360 min
+  y_15 ... y_1440          attack likelihood within 15 / 60 / 360 / 1440 min
   sev_moderate, sev_severe stacked severity of the coming attack
 
 Severity heads are trained only on minutes that come before an attack
@@ -22,7 +22,7 @@ import numpy as np
 import pandas as pd
 from lightgbm import LGBMClassifier
 
-LIKELIHOOD_HEADS = ["y_15", "y_60", "y_360"]
+LIKELIHOOD_HEADS = ["y_15", "y_60", "y_360", "y_1440"]   # v0.6: + 24-h (day-ahead) risk
 SEVERITY_HEADS = ["sev_moderate", "sev_severe"]
 
 

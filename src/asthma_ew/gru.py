@@ -14,7 +14,7 @@ Inputs (same rules as the tree watch model: no biomarkers):
             sleep and night flags. HR and RR channels are multiplied by
             their quality score, so a missing or noisy stream contributes
             little. A "present" channel marks checks with no data.
-  static    last night's sleep HR/RR summary and the profile features.
+  static    last night's sleep HR/RR summary, last-24-h physiology and pollen / air quality.
 
 Training uses the 5-minute checks of the training people, only where the
 watch is worn (as for the tree model). Quiet checks far from an attack are
@@ -48,8 +48,9 @@ from .models import LIKELIHOOD_HEADS
 SEQ_Z = ["hr_z", "rr_z", "hr_rate_15", "rr_rate_15", "hr_sd60", "rr_sd60"]   # multiplied by quality
 SEQ_OTHER = ["spo2_z", "ctx_active", "ctx_asleep", "ctx_night"]
 STATIC = ["night_hr_z", "night_hr_p25_z", "night_rr_z", "night_hr_trend3",
-          "profile_severity", "profile_age_range", "profile_bmi_range",
-          "profile_age_diagnosed_range", "profile_smoker"]
+          # v0.6: day-scale physiology and the day's pollen / air quality; profile dropped
+          "day_hr_z24", "day_hr_z24_trend", "day_steps24_rel", "day_active24_rel", "day_asleep24_rel",
+          "env_pollen_max", "env_pollen_max_d1", "env_aqi", "env_pm2_5", "env_temperature_d1", "env_humidity"]
 STEP_MIN = 5
 
 
@@ -81,6 +82,8 @@ GROUPS = [
     ("blood oxygen (SpO2)", [6, 10], []),
     ("activity and sleep", [7, 8, 9, 11], []),
     ("last night's sleep heart rate and breathing", [], [0, 1, 2, 3]),
+    ("the last 24 h of heart rate, activity and sleep", [], [4, 5, 6, 7, 8]),
+    ("pollen and air quality", [], [9, 10, 11, 12, 13, 14]),
 ]
 
 

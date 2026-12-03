@@ -46,7 +46,7 @@ def write_report(s: dict, cfg: dict, path: Path) -> None:
     au = [a for a in s["per_user_auroc"] if not pd.isna(a)]
     ex = s["example_explanation"]
     lines = [
-        "# Results v0.5 (leave-one-person-out, semi-synthetic data)\n\n",
+        "# Results v0.6 (leave-one-person-out, semi-synthetic data, GINA attack labels)\n\n",
         f"{s['n_users']} people, {s['n_episodes']} attack episodes ({s['late_share']:.0%} simulated as late "
         "responses). Heart rate, activity and attack timing are real (AAMOS-00); breathing rate, SpO2, histamine "
         "S1P and peak flow are synthetic, and people's responses to prompts are simulated. These numbers test the "
@@ -58,11 +58,15 @@ def write_report(s: dict, cfg: dict, path: Path) -> None:
         f"Thresholds are tuned on separate calibration people for at most {lim['non_attack_prompts_per_day']:g} "
         f"non-attack test prompt per day and at most {lim['false_attack_alerts_per_week']:g} false attack alert "
         f"per week, at a {main_a:.0%} answer rate.\n\n",
+        f"Baseline blood draws (onboarding + 90-day refresh, not counted in the tables): "
+        f"{s.get('baseline_draws_per_year', float('nan')):.1f} per person-year.\n\n",
         "## Whole system, event by event\n\n",
-        "An attack is caught if an attack alert came in the 6 h before onset. Lead = time from the first alert "
-        "to onset.\n\n",
-        _table(head, [("system", "System", ""), ("caught_6h", "Caught (6 h)", ".2f"),
-                      ("caught_1h", "Caught, alert in last hour", ".2f"), ("lead_ge_15", "Lead >= 15 min", ".2f"),
+        "Attacks are GINA moderate-or-worse exacerbations (labels never use the watch's own signals). An attack "
+        "is caught if an attack alert came 30 min to 24 h before onset; an alert is false if no attack starts in "
+        "the 24 h after it. \"Worn attacks\" had the watch on for at least half of the 24 h before them. "
+        "Lead = time from the first alert to onset.\n\n",
+        _table(head, [("system", "System", ""), ("caught", "Caught (30 min-24 h)", ".2f"), ("caught_worn", "Caught, worn attacks", ".2f"),
+                      ("caught_1h", "Caught, alert in last hour", ".2f"), ("lead_ok", "Lead >= 30 min", ".2f"),
                       ("median_lead_min", "Median lead (min)", ".0f"),
                       ("false_alerts_per_week", "False alerts / week", ".2f"),
                       ("prompts_per_day", "Test prompts / day", ".2f"),
@@ -71,14 +75,14 @@ def write_report(s: dict, cfg: dict, path: Path) -> None:
                       ("blood_tests_per_year", "Blood tests / year", ".0f")]),
         "\n## Looser alarm limits (same people, thresholds re-tuned)\n\n",
         "Prompt limits count prompts not followed by an attack; the table shows all prompts per day.\n\n",
-        _table(loose, [("system", "System", ""), ("limits", "Limits", ""), ("caught_6h", "Caught (6 h)", ".2f"),
-                       ("lead_ge_15", "Lead >= 15 min", ".2f"), ("median_lead_min", "Median lead (min)", ".0f"),
+        _table(loose, [("system", "System", ""), ("limits", "Limits", ""), ("caught", "Caught (30 min-24 h)", ".2f"), ("caught_worn", "Caught, worn attacks", ".2f"),
+                       ("lead_ok", "Lead >= 30 min", ".2f"), ("median_lead_min", "Median lead (min)", ".0f"),
                        ("false_alerts_per_week", "False alerts / week", ".2f"),
                        ("prompts_per_day", "Test prompts / day", ".2f"),
                        ("blood_tests_per_year", "Blood tests / year", ".0f")]),
         "\n## Answer rate (watch + PEF + blood test)\n\n",
-        _table(adher, [("answer_rate", "Answer rate", ".0%"), ("caught_6h", "Caught (6 h)", ".2f"),
-                       ("lead_ge_15", "Lead >= 15 min", ".2f"), ("false_alerts_per_week", "False alerts / week", ".2f"),
+        _table(adher, [("answer_rate", "Answer rate", ".0%"), ("caught", "Caught (30 min-24 h)", ".2f"), ("caught_worn", "Caught, worn attacks", ".2f"),
+                       ("lead_ok", "Lead >= 30 min", ".2f"), ("false_alerts_per_week", "False alerts / week", ".2f"),
                        ("tests_missed_share", "Prompts missed", ".2f"), ("device_failures", "Device failures", "d"),
                        ("first_alert_confirmed", "Caught by blood test", "d"),
                        ("first_alert_urgent", "Caught by urgent tier", "d"),

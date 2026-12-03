@@ -1,6 +1,6 @@
 # Asthma Early Warning
 
-**Predicting asthma attacks before symptoms start, from a wearable, a peak-flow check and a prompted blood test.**
+**Predicting asthma attacks before they start, from a wearable, a Bluetooth peak-flow check and an occasional blood test.**
 
 [![tests](../../actions/workflows/tests.yml/badge.svg)](../../actions/workflows/tests.yml)
 
@@ -56,51 +56,56 @@ GitHub Actions. Design notes: [`docs/design.md`](docs/design.md), code map:
 [`docs/decisions.md`](docs/decisions.md), sources:
 [`docs/sources.md`](docs/sources.md).
 
-## Results (v0.5)
+## Results (v0.6)
 
-Leave-one-person-out on 20 people and 121 attack episodes: models and
-thresholds never see the person they are tested on.
+Leave-one-person-out on 20 people and 136 attack episodes: models and
+thresholds never see the person they are tested on. From v0.6 an attack is a
+GINA 2025 moderate-or-worse exacerbation, and it counts as caught when an
+alert comes 30 min to 24 h before it.
 
-> **Read this first.** Heart rate, activity, wear time and attack timing are
-> real (AAMOS-00). Breathing rate, SpO2, peak flow, histamine, S1P and the
-> overnight change before attacks are **synthetic**, and people's responses to
-> prompts are simulated. These numbers test the design and the code, not
-> clinical accuracy.
+> **Read this first.** Heart rate, activity, sleep, wear time, weather,
+> pollen and attack timing are real (AAMOS-00, a Mi Band 3 fitness band).
+> Breathing rate, SpO2, peak flow at the moment of a check, histamine and S1P
+> are **synthetic**, and people's responses to prompts are simulated. These
+> numbers test the design and the code, not clinical accuracy.
 
 ![Attacks caught vs prompts per day](docs/figures/fig1_prompts_vs_caught.png)
 
-**Attacks caught (alert in the 6 h before onset), 70% of prompts answered:**
+**Attacks caught 30 min to 24 h ahead (70% of prompts answered):**
 
-| System | Team limit (1 prompt/day, 1 false alert/week) | ~3 prompts/day | Blood tests / year (team limit) |
-| --- | --- | --- | --- |
-| LightGBM watch + PEF + blood test (main) | 7% | **23%** | 38 |
-| GRU watch + PEF + blood test | 7% | 27% (33% at ~3.4/day) | 58 |
-| Watch + PEF, no blood test | 11% | 26% | 0 |
-| Team fixed rule + PEF + blood test | 6% | - | 22 |
-| Team fixed rule alone | 25% at 3.9 false alerts/week | - | 0 |
-| v0.4 flow (blood test every prompt, daily calm test) | 9% | 24% | ~600 |
+| System | Team limit (1 check prompt/day, 1 false alert/week) | Worn attacks only | ~3.4 check prompts/day | Blood tests / year |
+| --- | --- | --- | --- | --- |
+| LightGBM watch + peak flow + blood test (main) | 21% | 28% | 55% (70% of worn) | 10 + ~2 baseline |
+| GRU watch + peak flow + blood test | **26%** | **35%** | 52% (66% of worn) | 8 + ~2 baseline |
+| Watch + peak flow, no blood test | 26% | 35% | 54% (68% of worn) | 0 |
+| Team fixed rule + peak flow + blood test | 18% | 24% | - | 6 + ~2 baseline |
+| Team fixed rule alone | 39% at 4.5 false alerts/week | 48% | - | 0 |
 
-1-h AUROC: LightGBM 0.72, GRU 0.76, team fixed rule 0.52.
+1-hour AUROC: LightGBM 0.65, GRU 0.73 (per person 0.65 +/- 0.12 vs
+0.72 +/- 0.09). Day-ahead (24-h) AUROC: 0.59.
 
 What this shows:
 
-- **The team's flow keeps the catch rate and cuts blood draws by ~15x.**
-  Gating the blood test behind a yellow peak flow and dropping the daily calm
-  test leaves the catch rate about where v0.4 was (7% vs 9%, 23% vs 24%)
-  while blood draws fall from ~600 a year to 38. That is still ~3x the
-  team's target of ~12 a year.
-- **In this simulation the blood test adds little to catching attacks** (PEF
-  alone: 11% / 26%). What it adds is grading: 78% of first alerts get the
-  severity exactly right. Without daily calm tests the blood model has no
-  personal baseline, and its severity outputs fall to chance (AUROC ~0.5).
-- **The team's fixed rule is close to chance as a risk score** (AUROC 0.52);
-  alone it catches 25% but with ~4 false alerts a week, 4x the team limit.
-  The learned watch model is what makes the prompt budget work.
-- **The GRU still catches more but needs steady wear** (v0.4.1 check: AUROC
-  0.62 vs 0.74 for LightGBM when the watch was off for over a quarter of the
-  last 4 h). **LightGBM stays the main watch model.**
-- **Past ~3 prompts a day the catch rate levels off**: the watch was worn in
-  the hour before only 64% of attacks, and nothing prompts from a no-data state.
+- **The team's 85% target is not reached on this data.** At the team's limits
+  the system warns before 21-26% of attacks (28-35% of attacks on worn days).
+  With about 3 check prompts a day it warns before 55% (70% of worn attacks),
+  but the test people then got about 4.6 false alerts a week: thresholds tuned
+  on other people did not hold the 1-a-week limit.
+- **Day-ahead prediction is the hard part.** A dedicated morning model (one
+  prediction per day from the overnight signal, the last 24 h of heart rate,
+  activity and sleep, and pollen / air quality) reached AUROC 0.61 and 31-33%
+  of attack days at 1 false alert a week. Adding real Bluetooth peak-flow
+  history did not change this (AUROC 0.60).
+- **Physiology, not blood, finds the attacks.** Peak flow alone catches as many
+  as peak flow plus blood test (26%). Blood tests now fit the budget: about 10
+  a year plus the baseline draws, at most one a month.
+- **The GRU beat LightGBM under GINA labels** (26% vs 21% at the team limit,
+  and more even across people). LightGBM stays the main model until the
+  wear-gap check is rerun, because in v0.4.1 the GRU fell apart when the watch
+  had been off.
+- **Severity cannot be graded yet.** Under GINA every labelled attack is
+  moderate or worse, and only 8 of 136 are severe; the blood model cannot
+  separate severe from moderate (AUROC 0.49).
 
 ![One attack, step by step](docs/figures/fig2_attack_timeline.png)
 

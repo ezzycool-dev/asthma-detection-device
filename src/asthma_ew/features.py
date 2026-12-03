@@ -148,6 +148,7 @@ def build(grid: pd.DataFrame, bases: list[tuple[str, pd.DataFrame]], cfg: dict,
     feats["ctx_min_since_active"] = (t - last_active).clip(upper=720).fillna(720)
     feats["ctx_asleep"] = g["asleep"].astype(float)
     feats["ctx_night"] = g["is_night"].astype(float)
+    _day_scale(feats, g, t)
     for k, val in (profile or {}).items():
         feats[k] = val
 
@@ -160,6 +161,32 @@ def build(grid: pd.DataFrame, bases: list[tuple[str, pd.DataFrame]], cfg: dict,
     num = out.columns.difference(["user_key", "t"])
     out[num] = out[num].astype("float32")
     return out
+
+
+def _day_scale(feats: dict, g: pd.DataFrame, t: pd.Series) -> None:
+    """v0.6: day-scale physiology for day-ahead warnings (real Mi Band data).
+
+    Last-24-h heart-rate level vs the person's normal, and the last 24 h of
+    steps, active and asleep minutes compared with the median of the person's
+    previous 14 days (an attack often follows days of reduced activity or
+    disturbed sleep). Only past data is used.
+    """
+    hz = pd.Series(feats["hr_z"], index=g.index)
+    feats["day_hr_z24"] = hz.rolling(1440, min_periods=120).mean().to_numpy()
+    feats["day_hr_z6"] = hz.rolling(360, min_periods=60).mean().to_numpy()
+    feats["day_hr_z24_trend"] = feats["day_hr_z24"] - hz.shift(1440).rolling(1440, min_periods=120).mean().to_numpy()
+    worn = g["hr"].notna().astype(float) if "hr" in g else pd.Series(1.0, index=g.index)
+    day = (t // 1440).astype(int)
+    for name, col in (("steps", g["steps"].fillna(0).astype(float)),
+                      ("active", g["active"].fillna(0).astype(float)),
+                      ("asleep", g["asleep"].fillna(0).astype(float))):
+        last24 = col.rolling(1440, min_periods=60).sum()
+        daily = col.groupby(day).sum()
+        norm = daily.shift(1).rolling(14, min_periods=3).median()
+        n = day.map(norm).to_numpy()
+        feats[f"day_{name}24"] = last24.to_numpy()
+        feats[f"day_{name}24_rel"] = np.where(n > 0, last24.to_numpy() / np.where(n > 0, n, 1), np.nan)
+    feats["day_worn24"] = worn.rolling(1440, min_periods=60).mean().to_numpy()
 
 
 def team_rule(feats: dict, g: pd.DataFrame, z: float = 2.0, block: int = 5) -> np.ndarray:
@@ -183,8 +210,79 @@ def team_rule(feats: dict, g: pd.DataFrame, z: float = 2.0, block: int = 5) -> n
     return ((hr & rr) | spo2).astype(float)
 
 
+POLLEN = {"Low": 1.0, "Moderate": 2.0, "High": 3.0, "Very High": 4.0}
+ENV_NUM = ["temperature", "pressure", "humidity", "wind_speed", "aqi", "co", "no2", "o3", "so2", "pm2_5", "pm10"]
+
+
+def env_features(env: pd.DataFrame, t: np.ndarray) -> dict:
+    """v0.6: daily local weather, air quality and pollen (AAMOS-00 environment file).
+
+    Day d's values are the local report for that day (a forecast is available
+    each morning), plus the change since the day before and the 3-day mean.
+    Allergen exposure is the trigger this device targets (GINA lists pollen and
+    pollution as common exacerbation triggers, Summary Guide p6).
+    """
+    out = {}
+    if env is None or env.empty:
+        return out
+    e = env.sort_values("date").drop_duplicates("date").set_index("date")
+    for c in ("grass_pollen", "tree_pollen", "weed_pollen"):
+        e[c] = e[c].map(POLLEN)
+    e["pollen_max"] = e[["grass_pollen", "tree_pollen", "weed_pollen"]].max(axis=1)
+    days = np.arange(int(e.index.min()), int(e.index.max()) + 1)
+    e = e.reindex(days)
+    cols = ENV_NUM + ["grass_pollen", "tree_pollen", "weed_pollen", "pollen_max"]
+    day = (t // 1440).astype(int)
+    for c in cols:
+        v = e[c].astype(float)
+        look = lambda s: s.reindex(day).to_numpy()
+        out[f"env_{c}"] = look(v)
+        out[f"env_{c}_d1"] = look(v - v.shift(1))
+        out[f"env_{c}_m3"] = look(v.rolling(3, min_periods=1).mean())
+    return out
+
+
+def pef_features(peak: pd.DataFrame, best: float, t: np.ndarray) -> dict:
+    """v0.6 option: real AAMOS-00 Bluetooth peak-flow readings taken BEFORE time t.
+
+    Each reading counts from the hour it was taken (the log has hour
+    resolution, so it is used from the next hour on). Features: the latest
+    reading as % of personal best, the lowest and the mean of the last 3 days,
+    the change from the previous reading, and hours since the latest one.
+    """
+    names = ["pef_last_pct", "pef_change", "pef_age_h", "pef_min3d_pct", "pef_mean3d_pct"]
+    out = {k: np.full(len(t), np.nan) for k in names}
+    if peak is None or peak.empty or not np.isfinite(best) or best <= 0:
+        return out
+    r = peak.dropna(subset=["pef_max"]).copy()
+    r["avail"] = r["date"].astype(int) * 1440 + (r["hour"].fillna(23).astype(int) + 1) * 60
+    r = r.sort_values("avail")
+    at = r["avail"].to_numpy(dtype=float)
+    pct = 100 * r["pef_max"].to_numpy(dtype=float) / best
+    i = np.searchsorted(at, t, side="right") - 1          # latest reading available at t
+    ok = i >= 0
+    last = np.where(ok, pct[np.clip(i, 0, None)], np.nan)
+    prev = np.where(i >= 1, pct[np.clip(i - 1, 0, None)], np.nan)
+    out["pef_last_pct"] = last
+    out["pef_change"] = last - prev
+    out["pef_age_h"] = np.where(ok, (t - at[np.clip(i, 0, None)]) / 60, np.nan)
+    lo3, mean3 = np.full(len(t), np.nan), np.full(len(t), np.nan)
+    j3 = np.searchsorted(at, t - 3 * 1440, side="right")
+    for k in np.flatnonzero(ok):
+        seg = pct[j3[k]: i[k] + 1]
+        if len(seg):
+            lo3[k], mean3[k] = seg.min(), seg.mean()
+    out["pef_min3d_pct"] = lo3
+    out["pef_mean3d_pct"] = mean3
+    return out
+
+
 GROUPS = {
-    "watch": ("hr_", "rr_", "spo2_", "ctx_", "profile_", "night_"),
+    # v0.6: profile_ (age, BMI, asthma history) dropped from the watch model: with 19
+    # training people it lets the trees memorise people instead of physiology
+    # (leave-one-person-out AUROC rose without it)
+    "watch": ("hr_", "rr_", "spo2_", "ctx_", "night_", "env_", "day_"),
+    "watch_pef": ("hr_", "rr_", "spo2_", "ctx_", "night_", "env_", "day_", "pef_"),
     "hr": ("hr_", "ctx_", "profile_", "night_hr", "night_age"),
     "continuous": ("hr_", "rr_", "spo2_", "ctx_", "profile_", "night_", "histamine_", "s1p_"),
 }
