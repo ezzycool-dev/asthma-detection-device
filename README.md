@@ -1,8 +1,9 @@
 # Asthma Early Warning
 
-**Predicting asthma attacks before they start, from a Garmin watch, a Bluetooth peak-flow check and a blood card for late reactions.**
+**Predicting asthma attacks before they start, from a Garmin watch, two quick GINA questions and a blood card for late reactions.**
 
 [![tests](../../actions/workflows/tests.yml/badge.svg)](../../actions/workflows/tests.yml)
+[![DOI](https://zenodo.org/badge/github/1462105659.svg)](https://doi.org/10.5281/zenodo.24876087)
 
 A Rice University bioengineering team project. A Garmin Vivoactive 6 (heart rate,
 HRV, SpO2, breathing rate, sleep; read on the phone over Bluetooth) runs all
@@ -43,7 +44,7 @@ flowchart LR
   two LightGBM models, a PyTorch GRU, and a simulator that plays out the app
   (prompts, peak-flow zones, blood tests, missed tests, device failures, night mode) so the whole system is
   scored the way a user would experience it.
-- **Honest evaluation:** leave-one-person-out testing on 20 people and 121
+- **Honest evaluation:** leave-one-person-out testing on 20 people and 135
   attacks, thresholds tuned on separate people, event-level metrics (attacks
   caught, warning time, false alerts) instead of accuracy on 1%-positive data.
 - **Model comparison:** gradient-boosted trees vs a recurrent neural network,
