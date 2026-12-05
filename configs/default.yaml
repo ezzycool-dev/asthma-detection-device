@@ -143,7 +143,7 @@ synthetic:
   s1p:
     baseline_mean: 1.0
     baseline_sd: 0.15
-    rise_pct_mean: 0.35
+    rise_pct_mean: 0.28               # v0.7.1: Kowal 2019, 168 -> 215 nM in dual responders (+28%)
     rise_pct_sd: 0.10
     rise_min: 45
     persist_hours: 8
@@ -236,6 +236,7 @@ daily:                               # v0.7 headline model (daily.py): one 07:00
   hour: 7
   windows_h: [48, 24]                # warn up to 48 h ahead (main) or 24 h
   catch_targets: [0.9, 0.85, 0.8]    # threshold = share of attacks it must catch on the OTHER people (main 0.9)
+  app_inputs: [atk, dq, wq, puff]    # v0.7.1: no peak-flow meter in the device (team), so no dl_pef_ inputs
   personal: true                     # refit every 14 days with the person's own earlier mornings
   retrain_every_days: 14
   own_weight: 5                      # weight of the person's own mornings vs other people's

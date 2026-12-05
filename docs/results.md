@@ -1,4 +1,8 @@
-# Results v0.7 (leave-one-person-out, semi-synthetic data, GINA attack labels)
+# Results v0.7 (headline numbers updated in v0.7.1, see top) (leave-one-person-out, semi-synthetic data, GINA attack labels)
+
+## v0.7.1 update
+
+No peak-flow inputs (the device has no meter): with a 48 h window the morning check caught **90% of 135 attacks** (89% worn, 87% with non-peak-flow evidence) at **3.2 false alarms per week** (AUROC 0.71); 24 h: 90% at 3.9. Late-reaction card calibrated to Kowal 2019 (+28% S1P): sensitivity **83%**, specificity 61% at z = 0.67. The tables below are the v0.7.0 run.
 
 ## Headline: the morning check (daily model)
 

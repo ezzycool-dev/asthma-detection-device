@@ -4,21 +4,21 @@
 
 [![tests](../../actions/workflows/tests.yml/badge.svg)](../../actions/workflows/tests.yml)
 
-A Rice University bioengineering team project. A Garmin watch (heart rate,
+A Rice University bioengineering team project. A Garmin Vivoactive 6 (heart rate,
 HRV, SpO2, breathing rate, sleep; read on the phone over Bluetooth) runs all
 the time. **Every morning** a model that learns each person's own pattern
 predicts whether an attack is likely in the next 48 hours, tuned to miss as
 few attacks as possible (a false alarm costs one reliever puff). **During the
-day** the watch decides when a **peak-flow check** is worth doing: green
-stays quiet, red means rescue steps and 911, yellow means an alert and the
-reliever at once, **then** a Tasso blood draw on a disposable card (home
+day** the watch decides when to ask the user GINA's **speech and
+breathlessness questions** (no peak-flow meter): severe means rescue steps
+and 911, moderate means an alert and the reliever at once, **then** a Tasso blood draw on a disposable card (home
 reader, histamine and S1P) that predicts a **late reaction** hours later. The
 blood card never confirms, grades or cancels an alert. This repository holds
 the logic and the machine-learning pipeline:
 
 - **Day-ahead risk** (morning model, personal retraining) and **hourly risk** (watch model)
-- **Severity** from peak flow and SpO2 (GINA 2025 levels)
-- **Late-reaction risk** after a yellow-zone attack (S1P vs the person's own baseline)
+- **Severity** from GINA symptom questions and SpO2 (GINA 2025 levels)
+- **Late-reaction risk** after a moderate attack (S1P vs the person's own baseline)
 - **"Why now?"** in plain language
 
 ```mermaid
@@ -27,12 +27,12 @@ flowchart LR
     W --> M[Watch model<br/>risk vs your normal]
     D -- likely --> R[Reliever puff<br/>+ heads-up]
     W -- SpO2 <= 92% --> E
-    M -- risk high --> P[Prompt<br/>peak-flow check]
-    P -- green --> Q[Stay quiet<br/>2 h]
-    P -- red --> E[Rescue steps<br/>+ 911]
-    P -- yellow --> A[Alert + reliever]
+    M -- risk high --> P[Prompt<br/>speech + breathlessness]
+    P -- fine --> Q[Stay quiet<br/>2 h]
+    P -- severe --> E[Rescue steps<br/>+ 911]
+    P -- moderate --> A[Alert + reliever]
     A --> C[Blood card<br/>S1P vs your baseline]
-    C -- late likely --> L[24 h extra monitoring<br/>PEF at 3 h and 6 h<br/>step up controller]
+    C -- late likely --> L[24 h extra monitoring<br/>checks at 3 h and 6 h<br/>step up controller]
     C -- unlikely --> N[Normal monitoring]
 ```
 
@@ -81,14 +81,16 @@ advance, and the false alarms it costs.
 ![Morning model: attacks caught vs false alarms](docs/figures/fig3_morning_model.png)
 
 **The morning check (headline).** One check at 07:00, personal retraining,
-the person's attack history and app data from previous days. Each person's
+the person's attack history and app data from previous days (symptom
+questions, reliever puffs; v0.7.1: no peak-flow inputs, since the device has
+no peak-flow meter). Each person's
 threshold is set on the other people to catch 90% of their attacks.
 
 | Warns up to | Attacks caught | Worn attacks | Attacks with non-PEF evidence | False alarms / week | AUROC |
 | --- | --- | --- | --- | --- | --- |
-| **48 h** | **90%** | 92% | 90% | **3.3** | 0.71 |
-| 24 h | 90% | 90% | 91% | 4.0 | 0.73 |
-| 48 h, 85% target | 84% | 85% | 81% | 2.5 | 0.71 |
+| **48 h** | **90%** | 89% | 87% | **3.2** | 0.71 |
+| 24 h | 90% | 89% | 89% | 3.9 | 0.73 |
+| 48 h, 85% target | 84% | 85% | 77% | 2.7 | 0.71 |
 
 A false alarm costs one reliever puff (ICS-formoterol). For comparison, v0.6
 caught 31% at 1 false alarm a week with the same morning setup and no
@@ -96,15 +98,14 @@ personal retraining.
 
 **The blood card (late reactions).** One card after each yellow-zone attack
 flags a late reaction when S1P rises above the person's own baseline by more
-than the RCV: **90% of late reactions flagged**, 57% specificity (a false flag
+than the RCV: **83% of late reactions flagged**, 61% specificity (a false flag
 only adds 24 h of extra monitoring). About 25 cards per person-year on the
 AAMOS-00 attacks plus 7 baseline draws in the first year. Simulated, see
 limitations 20-21.
 
-**The hourly alert system** (watch model -> peak-flow check): 27% of attacks
-warned 30 min to 24 h ahead at the team's old limits (1 prompt a day, 1 false
-alert a week), up from 21% in v0.6 now that the blood test no longer holds
-alerts back; 52-60% at 3-5 prompts a day.
+**The hourly alert system** still simulates a peak-flow check (from v0.5)
+and is kept only as a comparison; it is not reported in the paper now that
+the device has no peak-flow meter.
 
 What this shows:
 
@@ -114,9 +115,9 @@ What this shows:
 - **Hour-level prediction is still weak** on this data (a Mi Band 3 has no
   breathing rate or SpO2). The research question for the Garmin pilot is
   whether real breathing rate and SpO2 lift the hourly model.
-- **The blood card's value depends on one unproven link:** that plasma S1P
-  rises early in people who go on to a late reaction. That is the first thing
-  a pilot should test.
+- **The blood card rests on one human study:** Kowal 2019 found plasma S1P
+  rose during the early response only in people who went on to a late
+  reaction. A pilot should confirm it with the card itself.
 
 ![Blood card: late-reaction call](docs/figures/fig4_late_card.png)
 

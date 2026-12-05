@@ -134,8 +134,10 @@ def build(data: dict, raw_dir: str | Path, hour: int = 7) -> pd.DataFrame:
     return app_features(days, raw_dir)
 
 
-def columns(days: pd.DataFrame) -> list[str]:
-    return features.feature_columns(days, "watch") + [c for c in days.columns if c.startswith(PREFIXES)]
+def columns(days: pd.DataFrame, cfg: dict | None = None) -> list[str]:
+    use = tuple((cfg or {}).get("daily", {}).get("app_inputs", [p.rstrip("_").replace("dl_", "") for p in PREFIXES]))
+    pre = tuple(f"dl_{u}_" for u in use)
+    return features.feature_columns(days, "watch") + [c for c in days.columns if c.startswith(pre)]
 
 
 def _fit(X, y, w, cfg):
@@ -149,7 +151,7 @@ def _fit(X, y, w, cfg):
 def predict_lopo(days: pd.DataFrame, cfg: dict, window_h: int, personal: bool = True, log=print) -> pd.DataFrame:
     """Leave-one-person-out scores for every morning (column p)."""
     dc = cfg["daily"]
-    cols = columns(days)
+    cols = columns(days, cfg)
     days = days.copy()
     days["y"] = (days["next_onset_min"] <= window_h * 60).astype(int)
     out = []

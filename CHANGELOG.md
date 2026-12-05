@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.7.1 (2026-12-05): no peak-flow meter, card calibrated to Kowal 2019
+
+- The device has no peak-flow meter (team decision), so the morning model
+  drops its peak-flow history inputs (`daily.app_inputs`). Result: 90% of
+  attacks warned up to 48 h ahead at 3.2 false alarms a week (AUROC 0.71);
+  87% of attacks with non-peak-flow evidence.
+- The day flow is described with GINA's speech and breathlessness questions
+  instead of peak-flow zones. The hourly simulator still uses its v0.5
+  peak-flow check and is kept only as a comparison.
+- Late-reaction S1P rise calibrated to Kowal 2019 (+28%): 83% of simulated
+  late reactions flagged, 61% specificity (was 90% / 57%); limitation 20
+  rewritten, limitation 22 added (labels still use the study's peak flow).
+
 ## v0.7.0 (2026-12-05): morning model at 90%, blood card for late reactions, Garmin
 
 - New headline model (`daily.py`): one 07:00 check a day, refitted every 14
