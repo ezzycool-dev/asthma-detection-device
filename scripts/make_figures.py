@@ -6,6 +6,8 @@
 Writes to outputs/figures/:
   fig1_prompts_vs_caught.png   attacks caught vs test prompts per day, per system
   fig2_attack_timeline.png     one attack, step by step: watch -> prompt -> test -> alert
+  fig3_morning_model.png       v0.7 morning model: attacks caught vs false alarms per week
+  fig4_late_card.png           v0.7 blood card: missed late reactions vs false flags by RCV z
 """
 
 from __future__ import annotations
@@ -241,6 +243,52 @@ def fig_attack_timeline(cfg: dict, data: dict, user: int, limits: dict, path: Pa
     return f"user {user}, onset t={o:.0f}, first alert {o - first_alert['t']:.0f} min before"
 
 
+def fig_morning_model(daily_csv: Path, metrics: dict, path: Path) -> None:
+    """v0.7: attacks caught vs false alarms per week, 48 h and 24 h windows."""
+    d = pd.read_csv(daily_csv)
+    fig, ax = plt.subplots(figsize=(7.2, 5))
+    for wh, col in [(48, BLUE), (24, ORANGE)]:
+        g = d[d["window_h"] == wh].sort_values("false_alarms_per_week")
+        ax.plot(g["false_alarms_per_week"], 100 * g["caught"], "o-", color=col, lw=2,
+                label=f"Morning model, warns up to {wh} h ahead")
+        for _, r in g.iterrows():
+            ax.annotate(f"target {r['target']:.0%}", (r["false_alarms_per_week"], 100 * r["caught"]),
+                        textcoords="offset points", xytext=(6, -12), fontsize=9, color=col)
+    ax.axhspan(85, 90, color=GREEN, alpha=0.12, label="Team target (85-90%)")
+    ax.set_xlabel("False alarms per week (each = one reliever puff)")
+    ax.set_ylabel("Attacks caught (%)")
+    ax.set_ylim(0, 100)
+    ax.set_xlim(left=0)
+    ax.legend(loc="lower right", frameon=False)
+    ax.set_title("v0.7 morning check: catch rate vs false alarms", loc="left")
+    fig.text(0.01, 0.01, NOTE, fontsize=7, color=GRAY, wrap=True)
+    fig.tight_layout(rect=(0, 0.05, 1, 1))
+    fig.savefig(path, dpi=170)
+    plt.close(fig)
+
+
+def fig_late_card(sweep_csv: Path, path: Path, z_main: float) -> None:
+    """v0.7: the blood card's late-reaction call at different RCV z values."""
+    s = pd.read_csv(sweep_csv).sort_values("rcv_z")
+    fig, ax = plt.subplots(figsize=(7.2, 5))
+    ax.plot(100 * (1 - s["specificity"]), 100 * s["sensitivity"], "o-", color=BLUE, lw=2)
+    for _, r in s.iterrows():
+        bold = abs(r["rcv_z"] - z_main) < 1e-9
+        ax.annotate(f"z = {r['rcv_z']:.2f}" + (" (used)" if bold else ""),
+                    (100 * (1 - r["specificity"]), 100 * r["sensitivity"]), textcoords="offset points",
+                    xytext=(6, -12), fontsize=9, color=RED if bold else GRAY, weight="bold" if bold else "normal")
+    ax.set_xlabel("Cards flagged without a late reaction (%)  -> extra 24 h monitoring")
+    ax.set_ylabel("Late reactions flagged (%)")
+    ax.set_ylim(50, 100)
+    ax.set_xlim(left=0)
+    ax.set_title("v0.7 blood card: late-reaction call (S1P vs personal RCV)", loc="left")
+    fig.text(0.01, 0.01, "Simulated S1P values on the real AAMOS-00 attacks; assumptions in configs/default.yaml.",
+             fontsize=7, color=GRAY)
+    fig.tight_layout(rect=(0, 0.04, 1, 1))
+    fig.savefig(path, dpi=170)
+    plt.close(fig)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--user", type=int, default=None)
@@ -255,6 +303,13 @@ def main() -> None:
         runs["no overnight"] = json.loads(alt.read_text())
     fig_prompts_vs_caught(runs, out / "fig1_prompts_vs_caught.png")
     print("wrote", out / "fig1_prompts_vs_caught.png")
+    od = root / cfg["data"]["out_dir"]
+    if (od / "daily_results.csv").exists():
+        fig_morning_model(od / "daily_results.csv", runs["with overnight"], out / "fig3_morning_model.png")
+        print("wrote", out / "fig3_morning_model.png")
+    if (od / "late_response_sweep.csv").exists():
+        fig_late_card(od / "late_response_sweep.csv", out / "fig4_late_card.png", cfg["late_response"]["rcv_z"])
+        print("wrote", out / "fig4_late_card.png")
 
     data = prepare(cfg, str(root / cfg["data"]["raw_dir"]), log=lambda *_: None)
     limits = cfg["alerts"]["looser_limits"][0]

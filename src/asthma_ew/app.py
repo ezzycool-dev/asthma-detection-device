@@ -30,6 +30,12 @@ A prompt plays out like this (v0.5, mode="system"):
         confirm -> alert, grade = worst of blood model, yellow zone, SpO2;
                    30 min cooldown, second test 45-60 min later (second wave)
         normal  -> recheck peak flow 30 min later; still yellow or red -> alert
+v0.7 (blood_test.role = late_response): the blood card no longer confirms or
+grades anything. Yellow -> alert at once (grade 2, reliever), THEN one card
+(at most one per 24 h) predicts a late reaction: S1P above the person's
+baseline by more than the RCV (late.py) -> "late likely": 24 h of extra watch
+sensitivity (high threshold x monitor_threshold_factor) and peak-flow checks
+at 3 h and 6 h, each alerting if not green. Blood never cancels an alert.
 Severity is the worst of the PEF zone, SpO2 at or below 92%, and the blood
 model's severity outputs.
 
@@ -103,6 +109,15 @@ def simulate(tl: Timeline, cfg: dict, thr_high: float, thr_confirm: float, answe
     steps = np.union1d(np.union1d(np.flatnonzero(p >= thr_rise), wake), np.flatnonzero(low2))
     B = tl.blood
 
+    late_role = bt.get("role") == "late_response" and mode == "system"
+    lr = cfg.get("late_response", {})
+    boost_until = -np.inf
+    last_card = -np.inf
+
+    def is_hi(i, now):
+        f = lr.get("monitor_threshold_factor", 1.0) if now < boost_until else 1.0
+        return p[i] >= thr_high * f
+
     busy = quiet = cool = last_prompt = last_od = -np.inf
     od_t, od_v = -np.inf, np.nan
     morning_due = False
@@ -136,7 +151,7 @@ def simulate(tl: Timeline, cfg: dict, thr_high: float, thr_confirm: float, answe
 
     def blood_allowed(at):
         gap = bt.get("min_days_between", 0) * 1440
-        cap = bt.get("max_per_year", np.inf)
+        cap = bt.get("max_per_year") or np.inf
         drawn = np.concatenate([base_t, np.asarray(res.blood_tests, dtype=float)])
         if len(drawn) and np.any((drawn > at - gap) & (drawn <= at)):
             return False
@@ -146,6 +161,39 @@ def simulate(tl: Timeline, cfg: dict, thr_high: float, thr_confirm: float, answe
         nonlocal cool
         res.alerts.append({"t": at, "kind": kind, "grade": g})
         cool = at + cooldown
+
+    def yellow_then_card(t_prompt, kind, done):
+        """v0.7: alert first (reliever), then one card for the late reaction."""
+        nonlocal boost_until, last_card
+        res.prompts.append({"t": t_prompt, "kind": kind, "outcome": "yellow"})
+        alert(done, "pef", 2)
+        if done - last_card < bt.get("card_gap_hours", 24) * 60 or "s1p_ratio" not in B:
+            return done
+        if rng.random() < bt["failure_rate"]:
+            res.prompts.append({"t": done, "kind": "card", "outcome": "device_failure"})
+            return done
+        draw = done + rng.uniform(*bt["start_delay_min"])
+        j = row_at(draw)
+        if j is None:
+            return done
+        last_card = draw
+        res.blood_tests.append(draw)
+        result_t = draw + bt["result_delay_min"]
+        from .late import rcv
+        k = int(B["calm_n"][j]) if "calm_n" in B else 0
+        if B["s1p_ratio"][j] - 1 > rcv(cfg, k):
+            res.waves.append(result_t)
+            boost_until = result_t + 60 * lr.get("monitor_hours", 24)
+            for h in lr.get("pef_checks_after_h", []):
+                at = draw + 60 * h
+                jj = row_at(at)
+                if jj is None or rng.random() >= answer_rate:
+                    continue
+                res.pef_checks.append(at)
+                z = zone_at(jj)
+                if z != "green":
+                    res.alerts.append({"t": at + pf["check_min"], "kind": "late_check", "grade": 3 if z == "red" else 2})
+        return result_t
 
     def take_test(t_prompt, kind, i_watch, allow_retest=True):
         """One prompt; returns the time the app is free again."""
@@ -176,6 +224,8 @@ def simulate(tl: Timeline, cfg: dict, thr_high: float, thr_confirm: float, answe
                 res.prompts.append({"t": t_prompt, "kind": kind, "outcome": "yellow"})
                 alert(done, "pef", 2)
                 return done
+            if late_role:
+                return yellow_then_card(t_prompt, kind, done)
             start = done                      # yellow: blood test straight after the PEF check
         # ---- blood test (v0.6: at most one a month and max_per_year, baseline draws included)
         if not blood_allowed(start):
@@ -236,8 +286,9 @@ def simulate(tl: Timeline, cfg: dict, thr_high: float, thr_confirm: float, answe
         if now < busy:
             continue
         asleep = bool(tl.asleep[i])
-        hi = bool(hi_arr[i])
-        persisted = hi and i > 0 and hi_arr[i - 1] and t[i] - t[i - 1] <= 5
+        hi = bool(is_hi(i, now)) if late_role else bool(hi_arr[i])
+        prev_hi = (bool(is_hi(i - 1, now)) if late_role else bool(hi_arr[i - 1])) if i > 0 else False
+        persisted = hi and prev_hi and t[i] - t[i - 1] <= 5
         if not asleep and p[i] >= thr_rise and now - last_od >= w["spo2_on_demand_gap_min"]:
             od_t, last_od = now, now
             od_v = float(np.round(tl.spo2_true[i] + rng.normal(0, w["spo2_read_noise_sd"])))

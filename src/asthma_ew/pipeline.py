@@ -138,7 +138,10 @@ def blood_predictions(model: TreeModel, d: UserData, cfg: dict, answer_rate: flo
     h, s = blood.measure(d.hidden, t, cfg, rng)
     frame = blood.blood_frame(d.test, h, s, blood.calm_baseline(d.calm[answer_rate], t, cfg), lod)
     pred = model.predict(frame)
-    return {c: pred[c].to_numpy() for c in pred.columns}
+    out = {c: pred[c].to_numpy() for c in pred.columns}
+    out["s1p_ratio"] = frame["blood_s1p_ratio"].to_numpy(dtype=float)   # v0.7: late-response rule (late.py)
+    out["calm_n"] = frame["blood_calm_n"].to_numpy(dtype=float)
+    return out
 
 
 def worn(df: pd.DataFrame) -> np.ndarray:

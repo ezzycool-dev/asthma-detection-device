@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from asthma_ew.config import load_config  # noqa: E402
 from asthma_ew.pipeline import prepare, run_lopo, summarize  # noqa: E402
+from asthma_ew import daily, late  # noqa: E402
 
 
 def _f(v, fmt):
@@ -46,7 +47,8 @@ def write_report(s: dict, cfg: dict, path: Path) -> None:
     au = [a for a in s["per_user_auroc"] if not pd.isna(a)]
     ex = s["example_explanation"]
     lines = [
-        "# Results v0.6 (leave-one-person-out, semi-synthetic data, GINA attack labels)\n\n",
+        "# Results v0.7 (leave-one-person-out, semi-synthetic data, GINA attack labels)\n\n",
+        *_v07_head(s, cfg),
         f"{s['n_users']} people, {s['n_episodes']} attack episodes ({s['late_share']:.0%} simulated as late "
         "responses). Heart rate, activity and attack timing are real (AAMOS-00); breathing rate, SpO2, histamine "
         "S1P and peak flow are synthetic, and people's responses to prompts are simulated. These numbers test the "
@@ -113,6 +115,49 @@ def write_report(s: dict, cfg: dict, path: Path) -> None:
     path.write_text("".join(lines), encoding="utf-8")
 
 
+def _v07_head(s: dict, cfg: dict) -> list[str]:
+    """v0.7 headline: the morning model and the late-reaction card."""
+    d = s.get("daily")
+    lt = s.get("late")
+    if not d:
+        return []
+    main_w, main_t = cfg["daily"]["windows_h"][0], cfg["daily"]["catch_targets"][0]
+    m = [r for r in d if r["window_h"] == main_w and abs(r["target"] - main_t) < 1e-9][0]
+    out = [
+        "## Headline: the morning check (daily model)\n\n",
+        f"One check at {cfg['daily']['hour']:02d}:00 each day. Each person's alert threshold is set on the OTHER "
+        f"people so that it catches {main_t:.0%} of their attacks; the person's own attacks never set it. With a "
+        f"{main_w} h warning window the model caught **{m['caught']:.0%} of {m['attacks']} attacks** "
+        f"({m['caught_worn']:.0%} of worn attacks, {m['caught_non_pef']:.0%} of attacks with non-peak-flow evidence) "
+        f"at **{m['false_alarms_per_week']:.1f} false alarms per week** (alerts on {m['alert_mornings_share']:.0%} of "
+        f"mornings; AUROC {m['auroc']:.2f}). A false alarm costs one reliever puff (ICS-formoterol).\n\n",
+        _table(d, [("window_h", "Warn up to (h)", "d"), ("target", "Catch target", ".0%"), ("caught", "Caught", ".0%"),
+                   ("caught_worn", "Caught, worn", ".0%"), ("caught_non_pef", "Caught, non-PEF evidence", ".0%"),
+                   ("false_alarms_per_week", "False alarms / week", ".1f"),
+                   ("alert_mornings_share", "Mornings with an alert", ".0%"), ("auroc", "AUROC", ".2f")]),
+        "\n",
+    ]
+    if lt:
+        mm = lt["main"]
+        out += [
+            "## The blood card: late-reaction prediction\n\n",
+            f"One card after each yellow-zone attack (at most one per {cfg['blood_test']['card_gap_hours']} h): "
+            f"{lt['cards_per_year']:.1f} cards per person-year on the real AAMOS-00 attacks, plus "
+            f"{lt['baseline_draws_per_year']:.1f} baseline draws in the first year ({lt['baseline_draws_later_years']:.1f} "
+            "a year after). S1P above the person's baseline by more than the RCV "
+            f"(z = {cfg['late_response']['rcv_z']}, {lt['rcv_with_3_baseline_draws']:.0%} with 3 baseline draws) "
+            f"flags a late reaction: sensitivity **{mm['sensitivity']:.0%}**, specificity {mm['specificity']:.0%} "
+            f"(simulated; {cfg['late_response']['late_share']:.0%} of attacks followed by a late response). A missed "
+            "flag still leaves normal monitoring on; a false flag adds 24 h of extra monitoring.\n\n",
+            _table(lt["sweep"], [("rcv_z", "RCV z", ".2f"), ("sensitivity", "Sensitivity", ".0%"),
+                                 ("specificity", "Specificity", ".0%"),
+                                 ("missed_late_per_100_cards", "Missed late / 100 cards", ".1f"),
+                                 ("extra_monitoring_per_100_cards", "False flags / 100 cards", ".1f")]),
+            "\n## The hourly alert system (v0.6 flow, blood no longer gates alerts)\n\n",
+        ]
+    return out
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--config", default=None)
@@ -139,6 +184,14 @@ def main() -> None:
     print(f"Leave-one-person-out training and app simulation on {len(data)} people...")
     res = run_lopo(cfg, data)
     summary = summarize(cfg, data, res)
+    print("v0.7 morning model (personal retraining)...")
+    dres = daily.run(data, cfg, str(root / cfg["data"]["raw_dir"]), log=lambda m: print(m) if "target" in m else None)
+    dres.to_csv(out_dir / "daily_results.csv", index=False)
+    summary["daily"] = dres.to_dict("records")
+    print("v0.7 late-reaction card...")
+    lres = late.run(data, cfg)
+    lres["sweep"].to_csv(out_dir / "late_response_sweep.csv", index=False)
+    summary["late"] = {**{k: v for k, v in lres.items() if k != "sweep"}, "sweep": lres["sweep"].to_dict("records")}
 
     pd.DataFrame(res["scores"]).drop(columns=["leads", "grades", "first_alert_kind"]).to_csv(
         out_dir / "person_scores.csv", index=False)

@@ -70,3 +70,11 @@ marked **low quality** are context only and are not cited in reports.
 - Tattersfield AE, Postma DS, Barnes PJ, et al. Exacerbations of asthma: a descriptive study of 425 severe exacerbations. Am J Respir Crit Care Med. 1999;160(2):594-9. (PEF and symptoms worsen over several days before severe exacerbations.)
 - Sjoding MW, Dickson RP, Iwashyna TJ, Gay SE, Valley TS. Racial bias in pulse oximetry measurement. N Engl J Med. 2020;383(25):2477-8. (Occult hypoxemia missed ~3x more often in Black patients.)
 - Global Initiative for Asthma. Global Strategy for Asthma Management and Prevention. 2026. (Action-plan PEF zones; SpO2 < 92% as a severe sign.)
+
+## Added in v0.7
+
+- Durham SR, Craddock CF, Cookson WO, Benson MK. Increases in airway responsiveness to histamine precede allergen-induced late asthmatic responses. J Allergy Clin Immunol. 1988;82(5 Pt 1):764-70. (8 of 14 allergic adults had a definite late response; airway responsiveness 3 h after allergen predicted its size, r = 0.86. Measures inhaled-histamine responsiveness, not blood histamine.)
+- Plasma histamine during early and late asthmatic responses: PubMed 7693505. (Plasma histamine rose from 0.22 to 0.64 ng/mL 10 min after allergen and did not differ from baseline during the late response.)
+- Weitoft M, et al. Plasma proteome changes linked to late phase response after inhaled allergen challenge in asthmatics. Respir Res. 2022;23:50. doi:10.1186/s12931-022-01968-0. (Serial plasma from 18 single and 14 dual responders; supports blood changes tracking the late response; proteins, not histamine or S1P; data PRIDE PXD027091.)
+- de Hond AAH, et al. Machine learning did not beat logistic regression in time series prediction for severe asthma exacerbations. Sci Rep. 2022;12:20363. (Benchmark: AUC 0.88, sensitivity 0.84, specificity 0.82 from home PEF, night waking and reliever use.)
+- Garmin Health SDK overview, developer.garmin.com/health-sdk. (Standard SDK reads all health data on the phone without Garmin's servers; Companion SDK streams HR, Pulse Ox, respiration and stress.)

@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.7.0 (2026-12-05): morning model at 90%, blood card for late reactions, Garmin
+
+- New headline model (`daily.py`): one 07:00 check a day, refitted every 14
+  days with the person's own earlier mornings; adds the person's attack
+  history and app data from previous days (symptom questions, peak flow,
+  reliever puffs). Thresholds set on the other people to catch 90% of
+  attacks. Result: 90% of attacks warned up to 48 h ahead at 3.3 false
+  alarms a week (24 h: 90% at 4.0); AUROC 0.71 (v0.6: 0.61, 31%).
+- Blood card's role changes to predicting a late reaction (`late.py`): one
+  card after a yellow-zone attack (max one per 24 h), S1P vs the person's
+  baseline with a reference change value (z = 0.67), 3 readings per marker.
+  90% of simulated late reactions flagged, 57% specificity. "Late likely"
+  gives 24 h of extra watch sensitivity and peak-flow checks at 3 h and 6 h.
+- App flow: yellow zone alerts at once; the blood test never confirms,
+  grades, delays or cancels an alert. Monthly and yearly caps removed;
+  three baseline draws in the first week, then one every 90 days.
+- Watch: Garmin over Bluetooth (Health SDK, no Garmin cloud).
+- Hourly system at the old team limits: 27% (v0.6: 21%).
+- New figures (morning model, late-reaction card), 7 new tests (49 total).
+
 ## v0.6.0 (2026-12-03): GINA attack labels, day-ahead warnings, one blood test a month
 
 - Attack labels follow GINA 2025 (Summary Guide p6, p33, Fig 9): moderate =

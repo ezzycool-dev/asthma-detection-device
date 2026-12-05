@@ -109,3 +109,20 @@ the code in line with it. Each row is a config value in `configs/default.yaml`.
 | New watch-model inputs | Day-scale physiology (24-h HR level and trend, steps / active / sleep vs the person's previous 14 days) and the day's pollen, air quality and weather from AAMOS-00 | Real data, not label-derived; pollen and pollution are GINA-listed triggers (p6) |
 | Profile features | Dropped from the watch model | With 19 training people they let the trees memorise people; leave-one-person-out AUROC rose without them |
 | Second-wave blood test | Off | Cost (see blood tests) |
+
+## v0.7: team decisions of Dec 4 (Garmin, blood card for late reactions, missed attacks first)
+
+| Decision | Choice | Why |
+| --- | --- | --- |
+| Headline model | One morning check at 07:00 (`daily.py`): watch features + the person's attack history + app data from previous days (symptom questions, peak flow, reliever puffs), refitted every 14 days with the person's own earlier mornings | Personal retraining and attack history moved day-ahead AUROC from 0.61 to about 0.73 in the Dec 3 experiments; questions alone added little |
+| Warning window | Up to 48 h ahead (24 h also reported) | Fewer false alarms for the same catch rate (Dec 4: 3.0 vs 3.9 a week at 90%); still inside a GINA action plan |
+| Operating point | Catch at least 90% of attacks; false alarms allowed to rise | Team: a missed attack is much worse than a false alarm. Each person's threshold is set on the other people's scores, never on their own attacks |
+| Cost of a false alarm | One reliever puff, ICS-formoterol (GINA's preferred anti-inflammatory reliever), not salbutamol alone | Frequent salbutamol-only use is itself a GINA risk factor; the steroid also helps blunt a late response |
+| Watch | Garmin (HR, HRV, SpO2, breathing rate, stress, sleep), read on the phone over Bluetooth through Garmin's Health SDK, so raw data never goes through Garmin's cloud | Team decision; the Standard SDK works without Garmin's servers. Commercial use needs a Garmin license or minimum order |
+| Blood card's job | Predict a late (secondary) reaction only. It never confirms, grades or cancels an alert | Team decision (Dec 4). Severity comes from peak flow, SpO2 and the watch |
+| When a card is used | After a yellow-zone attack, once the reliever is taken; at most one card per 24 h. Red zone = rescue steps + 911, no draw | Team timeline; soft limit for cost (no monthly or yearly cap) |
+| Card | Tasso draw (median 250 uL) into a disposable cartridge with 3 antibody wells per marker; home reader averages them | Team device design (cost section) |
+| Late-reaction rule | S1P above the person's baseline by more than the RCV, z = 0.67 (one-sided). RCV = z sqrt(1 + 1/k) sqrt(CVa^2 + CVi^2) | Low z because a missed late reaction is worse than 24 h of extra monitoring. CVi (10%) is an assumption |
+| Histamine on the card | Not used for the late-reaction call | Plasma histamine peaks 5-10 min after exposure and stays at baseline during the late response (PMID 7693505) |
+| Baseline draws | 3 in the first week (days 0, 3, 6), then one every 90 days | The RCV needs a personal S1P baseline |
+| "Late likely" | 24 h of extra watch sensitivity (high threshold halved), peak-flow checks at 3 h and 6 h, prompt to step up the controller within 2 h | Durham 1988: airway responsiveness rises at 3 h, before the late response; the team timeline: inhaled steroid by 2 h blunts it |

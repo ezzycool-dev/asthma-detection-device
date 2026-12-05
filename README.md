@@ -1,34 +1,39 @@
 # Asthma Early Warning
 
-**Predicting asthma attacks before they start, from a wearable, a Bluetooth peak-flow check and an occasional blood test.**
+**Predicting asthma attacks before they start, from a Garmin watch, a Bluetooth peak-flow check and a blood card for late reactions.**
 
 [![tests](../../actions/workflows/tests.yml/badge.svg)](../../actions/workflows/tests.yml)
 
-A Rice University bioengineering team project. A research wrist wearable
-(heart rate, breathing rate, continuous SpO2; benchmarked on Garmin) runs all
-the time and decides **when** a check is worth doing. When risk is high, the
-app asks for a **peak-flow (PEF/FEV1) check**; only a yellow action-plan zone
-leads to a **Tasso+ blood test** (histamine at 20 min, S1P at 45 min), which
-**confirms** the attack and **grades** its severity. A red zone or SpO2 at or
-below 92% alerts at once. This repository holds the logic and the
-machine-learning pipeline:
+A Rice University bioengineering team project. A Garmin watch (heart rate,
+HRV, SpO2, breathing rate, sleep; read on the phone over Bluetooth) runs all
+the time. **Every morning** a model that learns each person's own pattern
+predicts whether an attack is likely in the next 48 hours, tuned to miss as
+few attacks as possible (a false alarm costs one reliever puff). **During the
+day** the watch decides when a **peak-flow check** is worth doing: green
+stays quiet, red means rescue steps and 911, yellow means an alert and the
+reliever at once, **then** a Tasso blood draw on a disposable card (home
+reader, histamine and S1P) that predicts a **late reaction** hours later. The
+blood card never confirms, grades or cancels an alert. This repository holds
+the logic and the machine-learning pipeline:
 
-- **Likelihood** of an attack in the next 15 minutes, 1 hour and 6 hours
-- **Severity** if one is coming (moderate or worse, severe), using ATS/ERS 2009 definitions
-- **Second-wave risk** after an early reaction (from S1P)
+- **Day-ahead risk** (morning model, personal retraining) and **hourly risk** (watch model)
+- **Severity** from peak flow and SpO2 (GINA 2025 levels)
+- **Late-reaction risk** after a yellow-zone attack (S1P vs the person's own baseline)
 - **"Why now?"** in plain language
 
 ```mermaid
 flowchart LR
-    W[Wearable<br/>HR, RR, SpO2] --> M[Watch model<br/>risk vs your normal]
-    W -- SpO2 <= 92% --> A
+    W[Garmin watch<br/>HR, RR, SpO2, sleep] --> D[Morning model<br/>attack in next 48 h?]
+    W --> M[Watch model<br/>risk vs your normal]
+    D -- likely --> R[Reliever puff<br/>+ heads-up]
+    W -- SpO2 <= 92% --> E
     M -- risk high --> P[Prompt<br/>peak-flow check]
     P -- green --> Q[Stay quiet<br/>2 h]
-    P -- red --> A
-    P -- yellow --> T[Tasso blood test<br/>histamine + S1P]
-    T -- normal --> R[Recheck PEF<br/>in 30 min]
-    T -- high --> A[Alert + severity<br/>second-wave check]
-    A -- severe, opt-in --> E[Caregiver / EMS<br/>countdown]
+    P -- red --> E[Rescue steps<br/>+ 911]
+    P -- yellow --> A[Alert + reliever]
+    A --> C[Blood card<br/>S1P vs your baseline]
+    C -- late likely --> L[24 h extra monitoring<br/>PEF at 3 h and 6 h<br/>step up controller]
+    C -- unlikely --> N[Normal monitoring]
 ```
 
 ## Highlights
@@ -44,7 +49,7 @@ flowchart LR
 - **Model comparison:** gradient-boosted trees vs a recurrent neural network,
   checked across three training seeds and under real wear-time gaps.
 - **Built to be trusted:** "why now?" explanations for every alert, opt-in
-  data sharing, no prompts from missing data, 38 tests including a
+  data sharing, no prompts from missing data, 49 tests including a
   no-look-ahead check, CI on every push.
 - **Kept in step with the hardware team:** v0.5 rebuilt the app flow to match
   the team report (PEF gate, Tasso timing, continuous SpO2, the team's fixed
@@ -56,58 +61,64 @@ GitHub Actions. Design notes: [`docs/design.md`](docs/design.md), code map:
 [`docs/decisions.md`](docs/decisions.md), sources:
 [`docs/sources.md`](docs/sources.md).
 
-## Results (v0.6)
+## Results (v0.7)
 
-Leave-one-person-out on 20 people and 136 attack episodes: models and
-thresholds never see the person they are tested on. From v0.6 an attack is a
-GINA 2025 moderate-or-worse exacerbation, and it counts as caught when an
-alert comes 30 min to 24 h before it.
+Leave-one-person-out on 20 people and 135-136 GINA moderate-or-worse attacks:
+models and thresholds never see the person they are tested on.
 
 > **Read this first.** Heart rate, activity, sleep, wear time, weather,
-> pollen and attack timing are real (AAMOS-00, a Mi Band 3 fitness band).
-> Breathing rate, SpO2, peak flow at the moment of a check, histamine and S1P
-> are **synthetic**, and people's responses to prompts are simulated. These
-> numbers test the design and the code, not clinical accuracy.
+> pollen, peak-flow and inhaler logs, symptom diaries and attack timing are
+> real (AAMOS-00, a Mi Band 3 fitness band). Breathing rate, SpO2, peak flow
+> at the moment of a check, histamine and S1P are **synthetic**, and people's
+> responses to prompts are simulated. These numbers test the design and the
+> code, not clinical accuracy.
 
-![Attacks caught vs prompts per day](docs/figures/fig1_prompts_vs_caught.png)
+**What we report is early warning, not accuracy.** Only about 9% of mornings
+come before an attack, so a device that never warns would be about 91%
+"accurate" and catch nothing. We report the share of attacks warned about in
+advance, and the false alarms it costs.
 
-**Attacks caught 30 min to 24 h ahead (70% of prompts answered):**
+![Morning model: attacks caught vs false alarms](docs/figures/fig3_morning_model.png)
 
-| System | Team limit (1 check prompt/day, 1 false alert/week) | Worn attacks only | ~3.4 check prompts/day | Blood tests / year |
-| --- | --- | --- | --- | --- |
-| LightGBM watch + peak flow + blood test (main) | 21% | 28% | 55% (70% of worn) | 10 + ~2 baseline |
-| GRU watch + peak flow + blood test | **26%** | **35%** | 52% (66% of worn) | 8 + ~2 baseline |
-| Watch + peak flow, no blood test | 26% | 35% | 54% (68% of worn) | 0 |
-| Team fixed rule + peak flow + blood test | 18% | 24% | - | 6 + ~2 baseline |
-| Team fixed rule alone | 39% at 4.5 false alerts/week | 48% | - | 0 |
+**The morning check (headline).** One check at 07:00, personal retraining,
+the person's attack history and app data from previous days. Each person's
+threshold is set on the other people to catch 90% of their attacks.
 
-1-hour AUROC: LightGBM 0.65, GRU 0.73 (per person 0.65 +/- 0.12 vs
-0.72 +/- 0.09). Day-ahead (24-h) AUROC: 0.59.
+| Warns up to | Attacks caught | Worn attacks | Attacks with non-PEF evidence | False alarms / week | AUROC |
+| --- | --- | --- | --- | --- | --- |
+| **48 h** | **90%** | 92% | 90% | **3.3** | 0.71 |
+| 24 h | 90% | 90% | 91% | 4.0 | 0.73 |
+| 48 h, 85% target | 84% | 85% | 81% | 2.5 | 0.71 |
+
+A false alarm costs one reliever puff (ICS-formoterol). For comparison, v0.6
+caught 31% at 1 false alarm a week with the same morning setup and no
+personal retraining.
+
+**The blood card (late reactions).** One card after each yellow-zone attack
+flags a late reaction when S1P rises above the person's own baseline by more
+than the RCV: **90% of late reactions flagged**, 57% specificity (a false flag
+only adds 24 h of extra monitoring). About 25 cards per person-year on the
+AAMOS-00 attacks plus 7 baseline draws in the first year. Simulated, see
+limitations 20-21.
+
+**The hourly alert system** (watch model -> peak-flow check): 27% of attacks
+warned 30 min to 24 h ahead at the team's old limits (1 prompt a day, 1 false
+alert a week), up from 21% in v0.6 now that the blood test no longer holds
+alerts back; 52-60% at 3-5 prompts a day.
 
 What this shows:
 
-- **The team's 85% target is not reached on this data.** At the team's limits
-  the system warns before 21-26% of attacks (28-35% of attacks on worn days).
-  With about 3 check prompts a day it warns before 55% (70% of worn attacks),
-  but the test people then got about 4.6 false alerts a week: thresholds tuned
-  on other people did not hold the 1-a-week limit.
-- **Day-ahead prediction is the hard part.** A dedicated morning model (one
-  prediction per day from the overnight signal, the last 24 h of heart rate,
-  activity and sleep, and pollen / air quality) reached AUROC 0.61 and 31-33%
-  of attack days at 1 false alert a week. Adding real Bluetooth peak-flow
-  history did not change this (AUROC 0.60).
-- **Physiology, not blood, finds the attacks.** Peak flow alone catches as many
-  as peak flow plus blood test (26%). Blood tests now fit the budget: about 10
-  a year plus the baseline draws, at most one a month.
-- **The GRU beat LightGBM under GINA labels** (26% vs 21% at the team limit,
-  and more even across people). LightGBM stays the main model until the
-  wear-gap check is rerun, because in v0.4.1 the GRU fell apart when the watch
-  had been off.
-- **Severity cannot be graded yet.** Under GINA every labelled attack is
-  moderate or worse, and only 8 of 136 are severe; the blood model cannot
-  separate severe from moderate (AUROC 0.49).
+- **The 90% target is reachable for day-ahead warning, at a cost of about 3
+  puffs a week.** Personal retraining and the person's own attack history did
+  most of the work (AUROC 0.61 -> 0.71).
+- **Hour-level prediction is still weak** on this data (a Mi Band 3 has no
+  breathing rate or SpO2). The research question for the Garmin pilot is
+  whether real breathing rate and SpO2 lift the hourly model.
+- **The blood card's value depends on one unproven link:** that plasma S1P
+  rises early in people who go on to a late reaction. That is the first thing
+  a pilot should test.
 
-![One attack, step by step](docs/figures/fig2_attack_timeline.png)
+![Blood card: late-reaction call](docs/figures/fig4_late_card.png)
 
 Full tables: [`docs/results.md`](docs/results.md). Figures:
 `python scripts/make_figures.py`.
@@ -116,7 +127,7 @@ Full tables: [`docs/results.md`](docs/results.md). Figures:
 
 ```bash
 pip install -e ".[dev]"                  # add ",gru" for the PyTorch GRU
-pytest                                  # 38 tests, no data needed
+pytest                                  # 49 tests, no data needed
 # Put the AAMOS-00 CSVs in data/raw/aamos00/ (see data/README.md), then:
 python scripts/run_pipeline.py --users 113 190 343 473 514 808   # quick run, a few minutes
 python scripts/run_pipeline.py                                   # all 20 people, about 30 minutes

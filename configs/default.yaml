@@ -41,22 +41,40 @@ wearable:
   spo2_read_noise_sd: 0.7            # % points
 
 blood_test:
+  role: late_response                # v0.7: the card predicts a late (secondary) reaction; it never confirms,
+                                     # grades or cancels an alert (team decision, Dec 4)
   outputs: [histamine, s1p]          # 2 final values; averaging done in the device
-  sample: capillary blood, Tasso+ upper-arm draw, card + home reader
+  sample: capillary blood, Tasso+ upper-arm draw (median 250 uL), disposable card + home reader
   result_delay_min: 45               # v0.5: S1P result 45 min after the draw (the alert waits for both values)
   histamine_delay_min: 20            # v0.5: histamine result 20 min after the draw
-  only_after_pef: yellow             # v0.5: blood test only when the peak-flow check is in the yellow zone
+  only_after_pef: yellow             # v0.7: card only after a yellow-zone attack (red = rescue + 911, no draw)
   start_delay_min: [2, 20]           # default: prompt -> user starts the test
   measurement_cv: 0.08               # noise of one reading
-  replicates: 2                      # v0.6: the Tasso+ sample holds enough blood to read each marker twice;
-                                     # the reader averages them (noise / sqrt(2)). Team to confirm the volume.
-  min_days_between: 30               # v0.6: at most one blood test a month (team decision)
-  max_per_year: 12                   # v0.6: hard cap, baseline draws included
-  second_wave_test: false            # v0.6: no extra draw after an alert (cost)
+  replicates: 3                      # v0.7: 3 antibody wells per marker on the card; the reader averages them
+  cards_per_attack: 1                # v0.7: soft limit for cost - at most one card per attack ...
+  card_gap_hours: 24                 # ... i.e. no second card within 24 h of the last one
+  min_days_between: 0                # v0.7: no monthly cap (was 30)
+  max_per_year: null                 # v0.7: no yearly cap (was 12)
+  second_wave_test: false            # no extra draw after an alert
   histamine_lod_ng_ml: null          # default: device resolves resting levels
   histamine_lod_stress_ng_ml: 1.0    # stress test (strip-test limit of detection)
   failure_rate: 0.05                 # default: test started, no values returned
   reprompt_after_failure: 1
+
+late_response:                       # v0.7: what the card is for (late.py)
+  marker: s1p                        # histamine peaks at 5-10 min and is back to baseline during the late
+                                     # response (PMID 7693505), so S1P carries the prediction
+  rcv_z: 0.67                        # one-sided z for the reference change value; low = fewer missed late
+                                     # reactions, more false flags (a false flag only costs extra monitoring)
+  s1p_cv_within_person: 0.10         # ASSUMPTION: day-to-day biological variation of plasma S1P
+  late_share: 0.57                   # Durham 1988: 8 of 14 allergic adults had a definite late response
+  draw_after_exposure_min: [30, 60]  # card docked 30-60 min after exposure (team timeline)
+  monitor_hours: 24                  # "late likely": 24 h of extra watch sensitivity ...
+  monitor_threshold_factor: 0.5      # ... the high-risk threshold is halved
+  pef_checks_after_h: [3, 6]         # ... plus peak-flow checks at 3 h and 6 h (Durham 1988: airway
+                                     # responsiveness rises at 3 h before the late response)
+  controller_step_up_within_h: 2     # inhaled steroid within 2 h blunts the late response (team timeline, ref 11)
+  sims: 200                          # Monte Carlo repeats for the late-response scores
 
 prompts:
   daily_max: null                    # no maximum
@@ -81,8 +99,8 @@ peak_flow:                           # v0.5: PEF/FEV1 check after every prompt (
 
 calm_test:
   per_day: 0                         # v0.5: no daily calm test (v0.4: 1)
-  onboarding_days: [0]               # v0.6: one baseline Tasso draw at onboarding ...
-  refresh_every_days: 90             # ... plus one every 90 days (~4 a year, inside the 12/year cap)
+  onboarding_days: [0, 3, 6]         # v0.7: three baseline draws in the first week (S1P baseline for the RCV) ...
+  refresh_every_days: 90             # ... plus one every 90 days
   retry_days: 3                      # a draw that can't be taken moves to the next day
   minute_of_day: 600                 # 10:00, same time every day (histamine has a daily rhythm)
   baseline_tests: 14                 # blood baseline = median of the last 14 calm tests
@@ -212,6 +230,17 @@ model:
   min_child_samples: 50
   subsample: 0.8
   colsample_bytree: 0.8
+
+# ------------------------------------------------------------ daily model --
+daily:                               # v0.7 headline model (daily.py): one 07:00 check per day
+  hour: 7
+  windows_h: [48, 24]                # warn up to 48 h ahead (main) or 24 h
+  catch_targets: [0.9, 0.85, 0.8]    # threshold = share of attacks it must catch on the OTHER people (main 0.9)
+  personal: true                     # refit every 14 days with the person's own earlier mornings
+  retrain_every_days: 14
+  own_weight: 5                      # weight of the person's own mornings vs other people's
+  model: {n_estimators: 200, learning_rate: 0.03, num_leaves: 7, min_child_samples: 20,
+          subsample: 0.8, subsample_freq: 1, colsample_bytree: 0.7, reg_lambda: 1.0}
 
 # --------------------------------------------------------------------- app --
 gru:                                 # neural-network watch model, compared with LightGBM (gru.py)

@@ -19,6 +19,12 @@ def _timeline(n_days=2, asleep=None, spo2=97.0, p=None, confirm=0.0):
     )
 
 
+def _v06(cfg):
+    # the v0.6 flow: blood confirms the alert, one test a month, 12 a year
+    return {**cfg, "blood_test": {**cfg["blood_test"], "role": "confirm", "min_days_between": 30,
+                                  "max_per_year": 12}}
+
+
 def _quiet_cfg(cfg):
     # mechanics tests: no failures, no monthly blood cap, second-wave test on
     cfg = {**cfg, "blood_test": {**cfg["blood_test"], "failure_rate": 0.0, "min_days_between": 0,
@@ -170,8 +176,8 @@ def test_green_peak_flow_means_no_blood_test(cfg):
     assert res.prompts[0]["outcome"] == "green" and res.blood_tests == [] and res.alerts == []
 
 
-def test_yellow_peak_flow_leads_to_blood_test_and_graded_alert(cfg):
-    res = simulate(_pef_timeline(0.65), _no_noise(cfg), 0.5, 0.5, 1.0, np.random.default_rng(0))
+def test_yellow_peak_flow_leads_to_blood_test_and_graded_alert_v06(cfg):
+    res = simulate(_pef_timeline(0.65), _v06(_no_noise(cfg)), 0.5, 0.5, 1.0, np.random.default_rng(0))
     assert res.blood_tests and res.alerts[0]["kind"] == "confirmed" and res.alerts[0]["grade"] >= 2
 
 
@@ -203,16 +209,16 @@ def test_team_rule_needs_two_blocks_and_pauses_hr_after_puff():
 
 # ------------------------------------------------------------------ v0.6 --
 
-def test_blood_tests_capped_at_one_a_month(cfg):
-    c = {**cfg, "blood_test": {**cfg["blood_test"], "failure_rate": 0.0}}
+def test_blood_tests_capped_at_one_a_month_v06(cfg):
+    c = _v06({**cfg, "blood_test": {**cfg["blood_test"], "failure_rate": 0.0}})
     tl = _timeline()
     tl.p[(tl.t >= 600) & (tl.t < 1400)] = 0.6      # high for hours, blood normal each time
     res = simulate(tl, c, 0.5, 0.5, 1.0, np.random.default_rng(0))
     assert len(res.blood_tests) == 1                # later prompts the same month get no draw
 
 
-def test_baseline_draw_counts_toward_the_monthly_cap(cfg):
-    c = {**cfg, "blood_test": {**cfg["blood_test"], "failure_rate": 0.0}}
+def test_baseline_draw_counts_toward_the_monthly_cap_v06(cfg):
+    c = _v06({**cfg, "blood_test": {**cfg["blood_test"], "failure_rate": 0.0}})
     tl = _timeline()
     tl.baseline_draws = np.array([100.0])
     tl.p[(tl.t >= 600) & (tl.t < 700)] = 0.9
@@ -220,10 +226,51 @@ def test_baseline_draw_counts_toward_the_monthly_cap(cfg):
     assert res.blood_tests == []
 
 
-def test_yellow_zone_alerts_from_peak_flow_when_no_blood_test_is_left(cfg):
-    c = {**cfg, "blood_test": {**cfg["blood_test"], "failure_rate": 0.0},
-         "peak_flow": {**cfg["peak_flow"], "read_cv": 0.0}}
+def test_yellow_zone_alerts_from_peak_flow_when_no_blood_test_is_left_v06(cfg):
+    c = _v06({**cfg, "blood_test": {**cfg["blood_test"], "failure_rate": 0.0},
+              "peak_flow": {**cfg["peak_flow"], "read_cv": 0.0}})
     tl = _pef_timeline(0.65)
     tl.baseline_draws = np.array([100.0])
     res = simulate(tl, c, 0.5, 0.5, 1.0, np.random.default_rng(0))
     assert res.blood_tests == [] and res.alerts[0]["kind"] == "pef" and res.alerts[0]["grade"] == 2
+
+
+# ---- v0.7: the card predicts a late reaction and never gates an alert ----
+
+def _late_timeline(pef, ratio, calm_n=3):
+    tl = _pef_timeline(pef)
+    n = len(tl.t)
+    tl.blood["s1p_ratio"] = np.full(n, ratio)
+    tl.blood["calm_n"] = np.full(n, calm_n)
+    return tl
+
+
+def test_yellow_alerts_first_then_one_card(cfg):
+    res = simulate(_late_timeline(0.65, 1.0), _no_noise(cfg), 0.5, 0.5, 1.0, np.random.default_rng(0))
+    assert res.alerts[0]["kind"] == "pef" and res.alerts[0]["grade"] == 2
+    assert len(res.blood_tests) == 1 and res.blood_tests[0] >= res.alerts[0]["t"]
+
+
+def test_normal_s1p_never_cancels_the_alert(cfg):
+    res = simulate(_late_timeline(0.65, 1.0), _no_noise(cfg), 0.5, 0.5, 1.0, np.random.default_rng(0))
+    assert res.alerts and res.waves == []
+
+
+def test_s1p_rise_flags_late_reaction_and_adds_peak_flow_checks(cfg):
+    res = simulate(_late_timeline(0.65, 1.6), _no_noise(cfg), 0.5, 0.5, 1.0, np.random.default_rng(0))
+    assert len(res.waves) == 1
+    draw = res.blood_tests[0]
+    assert draw + 180 in res.pef_checks and draw + 360 in res.pef_checks   # at 3 h and 6 h
+    assert any(a["kind"] == "late_check" for a in res.alerts)   # still yellow -> alert
+
+
+def test_at_most_one_card_per_24_h(cfg):
+    tl = _late_timeline(0.65, 1.0)
+    tl.p[(tl.t >= 600) & (tl.t < 1400)] = 0.6               # high for hours
+    res = simulate(tl, _no_noise(cfg), 0.5, 0.5, 1.0, np.random.default_rng(0))
+    assert len(res.blood_tests) == 1
+
+
+def test_rcv_shrinks_with_more_baseline_draws(cfg):
+    from asthma_ew.late import rcv
+    assert rcv(cfg, 1) > rcv(cfg, 3) > rcv(cfg, 10) > 0
