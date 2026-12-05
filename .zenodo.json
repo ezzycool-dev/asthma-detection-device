@@ -1,0 +1,20 @@
+{
+  "title": "Asthma Early Warning: watch-based attack prediction and blood-card late-reaction rule",
+  "upload_type": "software",
+  "version": "0.7.1",
+  "creators": [
+    {
+      "name": "Akabueze, Ezinne"
+    }
+  ],
+  "description": "Code for the asthma early-warning model (LightGBM morning check with personal retraining, leave-one-patient-out evaluation on AAMOS-00), the blood-card late-reaction rule (S1P versus personal baseline, reference change value), simulations and figures. AAMOS-00 data are not included and must be obtained from the original study.",
+  "license": "MIT",
+  "keywords": [
+    "asthma",
+    "wearables",
+    "machine learning",
+    "LightGBM",
+    "S1P",
+    "histamine"
+  ]
+}

@@ -1,0 +1,10 @@
+cff-version: 1.2.0
+message: "If you use this code, please cite it as below."
+title: "Asthma Early Warning"
+version: 0.7.1
+date-released: 2026-12-05
+license: MIT
+authors:
+  - family-names: Akabueze
+    given-names: Ezinne
+repository-code: "https://github.com/ezzycool-dev/asthma-detection-device"
